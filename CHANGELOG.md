@@ -2,6 +2,18 @@
 
 配置项的完整说明见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。
 
+## 0.10.0 · 2026-12-02
+
+- 插件改名为 `astrbot_plugin_personal_wechat`（原 `astrbot_plugin_native_wechat`），GitHub 仓库同步改名为 `qch7/astrbot_plugin_personal_wechat`；旧仓库地址由 GitHub 自动跳转。功能没有变化。
+- 平台类型仍是 `native_wechat`，`cmd_config.json` 里的平台配置、会话 ID（如 `wechat_personal:GroupMessage:*`）和路由都不用改。
+- **升级注意**：插件内部名变了，已有安装需要手动迁移：
+  1. 停止 AstrBot。
+  2. 把 `data/plugins/astrbot_plugin_native_wechat/` 换成新版本的 `data/plugins/astrbot_plugin_personal_wechat/`。
+  3. 把 `data/config/astrbot_plugin_native_wechat_config.json` 重命名为 `astrbot_plugin_personal_wechat_config.json`，群人格、掉线提醒等插件配置才会保留。
+  4. 如果某个配置的 `plugin_set` 列了插件名，把旧名换成新名；`["*"]` 不用改。
+  5. 启动 AstrBot；桥接与 AstrBot 共用网络命名空间，随后重启一次桥接容器。
+- WebUI 面板路由前缀随之变为 `/astrbot_plugin_personal_wechat/panel/`，页面本身无需改动。
+
 ## 0.9.1 · 2026-11-08
 
 - AstrBot WebUI 的「机器人」列表和插件卡片显示微信图标（`logo.png`）。

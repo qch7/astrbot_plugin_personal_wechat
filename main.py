@@ -1429,10 +1429,10 @@ class NativeWeChatAdapter(Platform):
 
 
 @register(
-    "astrbot_plugin_native_wechat",
+    "astrbot_plugin_personal_wechat",
     "shuizhaodemumu",
     "本机微信指定群及好友接入",
-    "0.9.1",
+    "0.10.0",
 )
 class NativeWeChatPlugin(Star):
     def __init__(self, context, config=None):

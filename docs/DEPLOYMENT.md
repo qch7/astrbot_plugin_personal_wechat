@@ -11,8 +11,8 @@
 ## 2. 下载本项目并安装桥接
 
 ```bash
-git clone https://github.com/qch7/astrbot-for-personal-wechat.git
-cd astrbot-for-personal-wechat
+git clone https://github.com/qch7/astrbot_plugin_personal_wechat.git
+cd astrbot_plugin_personal_wechat
 
 node --version
 npm --version
@@ -95,7 +95,7 @@ python3 scripts/install_plugin.py \
 
 重新启动 AstrBot。插件首次加载时，给未绑定独立配置的目标群创建独立配置，清空该群额外的模型唤醒前缀并设置指定模型。如果目标群已匹配其他配置，插件会保留它；请在 AstrBot WebUI 中检查该配置的模型和唤醒设置。
 
-手动安装时，把根目录的 `main.py`、`panel.py`、`metadata.yaml`、`logo.png`、`requirements.txt`、`_conf_schema.json` 以及 `views/`、`.astrbot-plugin/` 两个目录放进 `data/plugins/astrbot_plugin_native_wechat/`，再按 [示例](../examples/platform.example.json) 追加平台配置。`chat_provider_id` 是必填项。
+手动安装时，把根目录的 `main.py`、`panel.py`、`metadata.yaml`、`logo.png`、`requirements.txt`、`_conf_schema.json` 以及 `views/`、`.astrbot-plugin/` 两个目录放进 `data/plugins/astrbot_plugin_personal_wechat/`，再按 [示例](../examples/platform.example.json) 追加平台配置。`chat_provider_id` 是必填项。
 
 ## 6. 验证收发
 

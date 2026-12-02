@@ -27,7 +27,7 @@ try:  # Real requests inside AstrBot; tests patch this module attribute.
 except ImportError:  # pragma: no cover - older AstrBot without plugin views
     request = None
 
-PLUGIN_NAME = "astrbot_plugin_native_wechat"
+PLUGIN_NAME = "astrbot_plugin_personal_wechat"
 LOCAL_BRIDGE = "http://127.0.0.1:6174"
 ROUTE_PREFIX = f"/{PLUGIN_NAME}/panel"
 LOG_CAPACITY = 500

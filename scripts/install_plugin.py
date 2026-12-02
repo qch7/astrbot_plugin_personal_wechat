@@ -42,7 +42,7 @@ def main():
         parser.error("Provider ID is missing or disabled in AstrBot")
     if config.get("agent_runner", {}).get("runner_type") != "local":
         parser.error("This version requires AstrBot's local agent runner")
-    target = root / "data/plugins/astrbot_plugin_native_wechat"
+    target = root / "data/plugins/astrbot_plugin_personal_wechat"
     if target.exists() or any(
         p.get("id") == args.platform_id for p in config.get("platform", [])
     ):
