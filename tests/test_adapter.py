@@ -14,19 +14,12 @@ from astrbot.api.event import MessageChain
 from astrbot.api.message_components import At, File, Image, Plain, Record
 from astrbot.api.platform import MessageType
 
-from main import (
-    CRON_DELIVERED_EXTRA,
-    DEFAULT_PRIVATE_STYLE_HINT,
-    DEFAULT_STYLE_HINT,
-    FILE_MAX_BYTES,
-    BridgeHTTPError,
-    NativeWeChatAdapter,
-    NativeWeChatEvent,
-    NativeWeChatPlugin,
-    clean_markdown,
-    cron_result_text,
-    outgoing_segments,
-)
+from main import DEFAULT_PRIVATE_STYLE_HINT, DEFAULT_STYLE_HINT, NativeWeChatPlugin
+from wechat.adapter import FILE_MAX_BYTES, NativeWeChatAdapter
+from wechat.bridge_client import BridgeHTTPError
+from wechat.cron import CRON_DELIVERED_EXTRA, cron_result_text
+from wechat.event import NativeWeChatEvent
+from wechat.text import clean_markdown, outgoing_segments
 
 
 class FakeCronEvent:
@@ -513,7 +506,7 @@ class OutgoingMediaTests(unittest.IsolatedAsyncioTestCase):
                 self.job_done,
             ]
         )
-        with patch("main.asyncio.sleep", AsyncMock()):
+        with patch("wechat.adapter.asyncio.sleep", AsyncMock()):
             await self.adapter.send_image(
                 "123@chatroom", Image.fromFileSystem(str(self.png)), "img-key"
             )
@@ -574,7 +567,7 @@ class OutgoingMediaTests(unittest.IsolatedAsyncioTestCase):
                     self.job_done | {"threadId": thread},
                 ]
             )
-            with patch("main.asyncio.sleep", AsyncMock()):
+            with patch("wechat.adapter.asyncio.sleep", AsyncMock()):
                 await self.adapter.send_file(
                     thread, File(name="../报告.pdf", file=str(self.png)), "file-key"
                 )
@@ -595,7 +588,7 @@ class OutgoingMediaTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(ValueError):
                 await self.adapter.send_file(thread, attachment, "key")
-        with patch("main.FILE_MAX_BYTES", 4), self.assertRaises(ValueError):
+        with patch("wechat.adapter.FILE_MAX_BYTES", 4), self.assertRaises(ValueError):
             await self.adapter.send_file(
                 "123@chatroom", File(name="x", file=str(self.png)), "key"
             )
@@ -839,7 +832,7 @@ class IncomingMediaTests(unittest.IsolatedAsyncioTestCase):
             ]
         )
         self.adapter.request_bytes = AsyncMock(return_value=PNG_1X1)
-        with patch("main.asyncio.sleep", AsyncMock()):
+        with patch("wechat.adapter.asyncio.sleep", AsyncMock()):
             path = await self.adapter.download_media("img1", "image")
         self.assertEqual(path.read_bytes(), PNG_1X1)
         self.assertEqual(path.suffix, ".png")
@@ -1112,7 +1105,7 @@ class IncomingMediaTests(unittest.IsolatedAsyncioTestCase):
             ]
         )
         self.adapter.request_bytes = AsyncMock(return_value=b"%PDF-")
-        with patch("main.asyncio.sleep", new_callable=AsyncMock):
+        with patch("wechat.adapter.asyncio.sleep", new_callable=AsyncMock):
             path = await self.adapter.download_media("file1", "file")
         self.assertEqual(path.read_bytes(), b"%PDF-")
         self.assertTrue(path.name.endswith("报告.pdf"))

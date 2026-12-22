@@ -22,7 +22,7 @@
 
 **已经验证的部分**
 
-- 在临时目录运行现有 [安装脚本](../scripts/install_plugin.py#L43)，使用相同的模拟平台参数、启用的示例模型和空占位文件。仅提供 `agent_runner.runner_type=local` 时退出码为 0，改成 `agent.runtime=astrbot` 后退出码为 2，原配置未改动。
+- 在临时目录运行现有 [安装脚本](https://github.com/qch7/astrbot_plugin_personal_wechat/blob/a5ec466/scripts/install_plugin.py#L43)，使用相同的模拟平台参数、启用的示例模型和空占位文件。仅提供 `agent_runner.runner_type=local` 时退出码为 0，改成 `agent.runtime=astrbot` 后退出码为 2，原配置未改动。
 - 对照 [4.13.0 OpenAPI](https://github.com/thisnick/agent-wechat/blob/v4.13.0/interfaces/http/openapi.json) 检查插件使用的 28 组 HTTP 方法与路径，全部存在，4 组标为弃用。事件、发送、上传、媒体下载和登录主路径可以保留。路径存在无法证明请求体、权限和回执均兼容。
 - 其余结论来自固定版本源码与本地代码对照。规划阶段只做静态核验和模拟安装。分支实现后的实测范围见上方记录。
 
@@ -30,12 +30,12 @@
 
 | 优先级 | 现状与影响 | 计划变更 |
 | --- | --- | --- |
-| P0 安装与启动 | 新版迁移后删除 `agent_runner`。安装器拒绝新版原生运行时，[群和私聊初始化](../main.py#L1526) 直接索引旧键会触发 `KeyError`，后续掉线监控也可能未启动 | 安装器与插件共用运行时判断。读取新版 `agent` 或旧版 `agent_runner`，仅写当前结构 |
+| P0 安装与启动 | 新版迁移后删除 `agent_runner`。安装器拒绝新版原生运行时，[群和私聊初始化](https://github.com/qch7/astrbot_plugin_personal_wechat/blob/a5ec466/main.py#L1526) 直接索引旧键会触发 `KeyError`，后续掉线监控也可能未启动 | 安装器与插件共用运行时判断。读取新版 `agent` 或旧版 `agent_runner`，仅写当前结构 |
 | P0 群人格 | 新版会话可以显式绑定配置并覆盖人格。旧代码只检查通配路由和旧偏好，可能重复克隆配置、切换后仍沿用旧人格 | 分开处理基础配置、显式绑定与会话覆盖。保留历史、模型选择及其他平台的设置 |
-| P0 定时提醒 | [现有逻辑](../main.py#L1328) 以平台名 `cron` 和 `cron_payload` 识别任务。新版使用目标平台，旧判断会漏掉创建者 @ 和未发送正文的兜底 | 按事件来源和目标会话识别任务。工具已投递时不再补发，无法确认创建者时只发正文 |
-| P0 收消息 | [轮询](../main.py#L536) 从 `0` 或存档游标开始，错误只保留 HTTP 状态。事件日志约保留最近一万条，过期后可能每 5 秒重试同一游标，账号在线却收不到新消息 | 识别 `event_cursor_expired`，恢复到可用窗口，显示缺口。已被桥接清理的消息无法补回 |
-| P1 私聊 | [当前准入](../main.py#L399) 只验证 `direct` 和白名单。新版区分单聊、账号类别和好友关系 | 收信、主动发送和面板共用判断。明确非好友、已屏蔽及业务账号会被拒绝，资料暂缺时可能延迟回复 |
-| P1 管理面板与媒体 | [面板](../panel.py#L602) 把重连结果当账号返回，网页提交退出后立即提示成功。媒体任务未把 `unsupported` 作为终态 | 显示操作进度与最终结果，提前结束不支持的媒体任务，避免无效等待 |
+| P0 定时提醒 | [现有逻辑](https://github.com/qch7/astrbot_plugin_personal_wechat/blob/a5ec466/main.py#L1328) 以平台名 `cron` 和 `cron_payload` 识别任务。新版使用目标平台，旧判断会漏掉创建者 @ 和未发送正文的兜底 | 按事件来源和目标会话识别任务。工具已投递时不再补发，无法确认创建者时只发正文 |
+| P0 收消息 | [轮询](https://github.com/qch7/astrbot_plugin_personal_wechat/blob/a5ec466/main.py#L536) 从 `0` 或存档游标开始，错误只保留 HTTP 状态。事件日志约保留最近一万条，过期后可能每 5 秒重试同一游标，账号在线却收不到新消息 | 识别 `event_cursor_expired`，恢复到可用窗口，显示缺口。已被桥接清理的消息无法补回 |
+| P1 私聊 | [当前准入](https://github.com/qch7/astrbot_plugin_personal_wechat/blob/a5ec466/main.py#L399) 只验证 `direct` 和白名单。新版区分单聊、账号类别和好友关系 | 收信、主动发送和面板共用判断。明确非好友、已屏蔽及业务账号会被拒绝，资料暂缺时可能延迟回复 |
+| P1 管理面板与媒体 | [面板](https://github.com/qch7/astrbot_plugin_personal_wechat/blob/a5ec466/panel.py#L602) 把重连结果当账号返回，网页提交退出后立即提示成功。媒体任务未把 `unsupported` 作为终态 | 显示操作进度与最终结果，提前结束不支持的媒体任务，避免无效等待 |
 
 P0 项在目标组合上线前完成。P1 项随对应功能一起验收。此次不拓展通话、朋友圈等业务，也不切换到 AstrBot 内置微信平台。
 
@@ -43,18 +43,18 @@ P0 项在目标组合上线前完成。P1 项随对应功能一起验收。此�
 
 ### 第一步　适配安装、配置和人格
 
-涉及 [main.py](../main.py#L1526)、[scripts/install_plugin.py](../scripts/install_plugin.py)、拟新增的 `astrbot_compat.py` 及安装测试。
+涉及 [main.py](https://github.com/qch7/astrbot_plugin_personal_wechat/blob/a5ec466/main.py#L1526)、[scripts/install_plugin.py](../scripts/install_plugin.py)、拟新增的 `astrbot_compat.py` 及安装测试。
 
 1. 先验证运行时，再创建配置、修改路由。4.30.5 使用 `agent.runtime=astrbot`，4.29.x 使用 `agent_runner.runner_type=local`。模型与人格分别位于对应根节点的 `config.model` 和 `config.persona`。两套键同时存在时遵循 AstrBot 的新版优先规则。外部运行时或格式不完整时跳过自动写入并说明原因。
 2. 按平台和会话核对显式绑定、精确群路由与私聊通配路由。新版使用 `get_conf_info(umo, follow_route=True)` 对照实际绑定。保留管理员显式选择，遇到共享配置冲突时提示并停止该会话的自动改写。克隆时从基础配置读取，避免把单个会话的覆盖项复制给其他用户。
-3. [人格切换](../main.py#L1788) 在会话锁内比较实际生效值。4.30.5 通过 `get_overrides`、`update_overrides` 只处理 `agent.config.persona.persona_id`，保留其他覆盖项。旧版才访问 `session_service_config`。核对 `update_conversation` 自带的覆盖写入，避免重复更新。只在实际切换且用户启用该选项时新建对话。
+3. [人格切换](https://github.com/qch7/astrbot_plugin_personal_wechat/blob/a5ec466/main.py#L1788) 在会话锁内比较实际生效值。4.30.5 通过 `get_overrides`、`update_overrides` 只处理 `agent.config.persona.persona_id`，保留其他覆盖项。旧版才访问 `session_service_config`。核对 `update_conversation` 自带的覆盖写入，避免重复更新。只在实际切换且用户启用该选项时新建对话。
 4. 安装脚本同步复制新增模块，兼容包内加载与测试直接导入。新增临时目录测试，覆盖旧版、新版、非原生运行时、重复安装和失败后原配置不变。
 
 验收时连续初始化两次并热重载一次。配置数量、路由顺序与对话数量保持稳定，群 A 修改人格不影响群 B、私聊或其他平台。切换后用下一条消息检查实际生效的人格与模型。
 
 ### 第二步　恢复定时提醒与防重复投递
 
-涉及 [main.py 的主动发送](../main.py#L1355)、[响应钩子](../main.py#L1473) 和 [tests/test_adapter.py](../tests/test_adapter.py)。
+涉及 [main.py 的主动发送](https://github.com/qch7/astrbot_plugin_personal_wechat/blob/a5ec466/main.py#L1355)、[响应钩子](https://github.com/qch7/astrbot_plugin_personal_wechat/blob/a5ec466/main.py#L1473) 和 [tests/test_adapter.py](../tests/test_adapter.py)。
 
 - 4.30.5 识别 `event_kind=agent_wakeup`、`source=cron` 和目标 `native_wechat`，校验完整会话标识。4.29.x 保留原判断。普通聊天、后台任务和其他平台的唤醒均不得触发兜底。
 - 新事件提供 `source_id`，没有直接附带原 `cron_payload`。仅在任务记录仍可读取且会话匹配时取创建者，再核对群成员身份。一次性任务入队后可能已删除，无法确认时不猜测成员、不解析提示词。显式 @ 和私聊保持原行为。
@@ -63,7 +63,7 @@ P0 项在目标组合上线前完成。P1 项随对应功能一起验收。此�
 
 ### 第三步　适配桥接与断线恢复
 
-涉及 [main.py](../main.py#L370)、[panel.py](../panel.py#L370)、拟新增的 `bridge_client.py` 和桥接模拟测试。
+涉及 [main.py](https://github.com/qch7/astrbot_plugin_personal_wechat/blob/a5ec466/main.py#L370)、[panel.py](https://github.com/qch7/astrbot_plugin_personal_wechat/blob/a5ec466/panel.py#L370)、拟新增的 `bridge_client.py` 和桥接模拟测试。
 
 1. **统一请求与错误处理。** 复用本机地址检查、超时、禁止重定向、响应大小限制及脱敏错误解析。保留 `error.code` 和 `reason`。从 `/v1/status` 读取版本与 API 版本，按需查询账号 `/capabilities`。区分缺少权限、未登录、网络异常和不支持的功能，避免单项权限缺失中断整个适配器。
 2. **恢复游标。** 有效存档继续用 `after`。新版首次启动或明确收到游标过期错误时，用 `newest=true&limit=100` 探测近期事件，不同时传 `after`。若满页且最早事件仍在有效时间窗内，向前定位可用起点，再向后分页，避免高峰期只取最后 100 条而漏信。按时间顺序仅处理启动后、五分钟内、来源为 `live` 的新入站消息。缺口须提示，空页检查 `nextCursor`。保留账号校验、最近 2048 个 ID、原子落盘和先保存再分发的顺序。普通超时和鉴权失败不得重置游标。旧桥接不支持 `newest` 时沿用原分页并在无法恢复时告警。
@@ -81,7 +81,7 @@ P0 项在目标组合上线前完成。P1 项随对应功能一起验收。此�
 
 ### 第四步　面板、部署与版本声明
 
-- [panel.py](../panel.py) 和 [views/panel/app.js](../views/panel/app.js) 跟踪 `/connect`、`/logout` 的操作编号，操作结束后刷新账号状态。区分断开连接与退出登录，保留退出二次确认。验证设备确认、二维码换代、取消和超时。事件页优先取最新一页，独立于消费游标。事件详情按字段白名单展示，避免透传原始数据。
+- [panel.py](../wechat/panel.py) 和 [views/panel/app.js](../views/panel/app.js) 跟踪 `/connect`、`/logout` 的操作编号，操作结束后刷新账号状态。区分断开连接与退出登录，保留退出二次确认。验证设备确认、二维码换代、取消和超时。事件页优先取最新一页，独立于消费游标。事件详情按字段白名单展示，避免透传原始数据。
 - 核对 [scripts/wx](../scripts/wx)、[setup_bridge.py](../scripts/setup_bridge.py)、[源码部署](DEPLOYMENT.md) 和 [Docker 部署](DOCKER.md)。固定目标版本，验证启动参数、配置路径、卷权限、FFmpeg 与容器重启后的共享网络。保持 `127.0.0.1:6174`，不对外开放端口，令牌只在服务端读取。
 - 更新 [README](../README.md)、[配置](CONFIGURATION.md)、[排障](TROUBLESHOOTING.md)、[来源与许可](../OPEN_SOURCE.md) 和 [变更日志](../CHANGELOG.md)。按目标标签重新核验许可证。通过测试后同步 `metadata.yaml`、插件版本及兼容范围，核对 Python、aiohttp 与 Ruff 的最低版本说明。
 

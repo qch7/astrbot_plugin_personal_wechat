@@ -12,8 +12,8 @@ from unittest.mock import patch
 
 import aiohttp
 
-import bridge_client
-from main import NativeWeChatAdapter
+from wechat import bridge_client
+from wechat.adapter import NativeWeChatAdapter
 
 BINARY = os.getenv("WX_TEST_BINARY")
 ROOT = Path(__file__).resolve().parents[1]

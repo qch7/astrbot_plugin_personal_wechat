@@ -23,7 +23,7 @@ def main():
     runtime = args.runtime_dir.expanduser().resolve()
     project = Path(__file__).resolve().parent.parent
     sys.path.insert(0, str(project))
-    from astrbot_compat import native_config
+    from wechat.astrbot_compat import native_config
 
     config_path = root / "data/cmd_config.json"
     original = config_path.read_bytes()
@@ -76,18 +76,19 @@ def main():
     target.mkdir(parents=True)
     for name in (
         "main.py",
-        "panel.py",
-        "astrbot_compat.py",
-        "bridge_client.py",
         "metadata.yaml",
         "logo.png",
         "requirements.txt",
         "_conf_schema.json",
     ):
         shutil.copy2(project / name, target / name)
-    # WebUI management panel page and its titles.
-    for folder in ("views", ".astrbot-plugin"):
-        shutil.copytree(project / folder, target / folder)
+    # Python package, WebUI management panel page and its titles.
+    for folder in ("wechat", "views", ".astrbot-plugin"):
+        shutil.copytree(
+            project / folder,
+            target / folder,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
     temporary = config_path.with_suffix(".wechat.tmp")
     temporary.write_text(
         json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8-sig"

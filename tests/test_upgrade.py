@@ -21,10 +21,11 @@ from astrbot.core.platform.astr_message_event import event_context
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.umop_config_router import UmopConfigRouter
 
-import astrbot_compat as compat
-import bridge_client as bridge
-import panel
-from main import NativeWeChatAdapter, NativeWeChatPlugin
+from main import NativeWeChatPlugin
+from wechat import astrbot_compat as compat
+from wechat import bridge_client as bridge
+from wechat import runtime as runtime_state
+from wechat.adapter import NativeWeChatAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "wechat:GroupMessage:123@chatroom"
@@ -59,7 +60,7 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
             register_web_api=Mock(),
         )
         self.plugin = NativeWeChatPlugin(self.context, {})
-        self.addCleanup(panel.RUNTIME.clear)
+        self.addCleanup(runtime_state.RUNTIME.clear)
 
     def test_install_and_reject_duplicate_or_external_runtime(self):
         for name, runtime in [
@@ -109,9 +110,9 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result.returncode, 0)
                 for module in (
                     "main.py",
-                    "panel.py",
-                    "bridge_client.py",
-                    "astrbot_compat.py",
+                    "wechat/__init__.py",
+                    "wechat/adapter.py",
+                    "wechat/panel.py",
                     "views/panel/app.js",
                 ):
                     self.assertTrue((installed / module).is_file())
@@ -183,7 +184,9 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
                 return_value=str(self.root),
             ),
             patch("main.sp.get_async", AsyncMock(return_value={})),
-            patch("astrbot_compat.persona_overrides", AsyncMock(return_value={})),
+            patch(
+                "wechat.astrbot_compat.persona_overrides", AsyncMock(return_value={})
+            ),
         ):
             await self.plugin.initialize()
             routes = dict(manager.ucr.umop_to_conf_id)
@@ -231,10 +234,12 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                "astrbot_compat.persona_overrides", AsyncMock(return_value=overrides)
+                "wechat.astrbot_compat.persona_overrides",
+                AsyncMock(return_value=overrides),
             ),
             patch(
-                "astrbot_compat.set_persona_override", AsyncMock(side_effect=update)
+                "wechat.astrbot_compat.set_persona_override",
+                AsyncMock(side_effect=update),
             ) as setter,
             patch("main.sp.put_async", AsyncMock()) as legacy,
         ):
@@ -415,7 +420,7 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
             job | {"state": "unsupported"},
         ]
         with (
-            patch("main.asyncio.sleep", AsyncMock()),
+            patch("wechat.adapter.asyncio.sleep", AsyncMock()),
             self.assertRaisesRegex(RuntimeError, "unsupported"),
         ):
             await self.adapter.send_file(
@@ -495,7 +500,7 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
             {"items": [asset | {"state": "available"}]},
         ]
         self.adapter.save_asset = AsyncMock(return_value="image")
-        with patch("main.asyncio.sleep", AsyncMock()):
+        with patch("wechat.adapter.asyncio.sleep", AsyncMock()):
             self.assertEqual(await self.adapter.download_media("msg", "image"), "image")
         self.assertEqual(
             self.adapter.request.await_args_list[1].args,
@@ -533,7 +538,7 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
             asyncio.CancelledError(),
         ]
         with (
-            patch("main.asyncio.sleep", AsyncMock()),
+            patch("wechat.adapter.asyncio.sleep", AsyncMock()),
             self.assertRaises(asyncio.CancelledError),
         ):
             await self.adapter.run()

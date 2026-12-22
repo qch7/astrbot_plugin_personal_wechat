@@ -8,16 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-import panel
-from main import NativeWeChatAdapter, NativeWeChatPlugin
-from panel import (
-    LOGOUT_CONFIRMATION,
-    PLUGIN_NAME,
-    ROUTE_PREFIX,
-    BridgeError,
-    LogBuffer,
-    PanelError,
-)
+from main import NativeWeChatPlugin
+from wechat import adapter as adapter_module
+from wechat import panel, runtime
+from wechat.adapter import NativeWeChatAdapter
+from wechat.panel import LOGOUT_CONFIRMATION, ROUTE_PREFIX, BridgeError, PanelError
+from wechat.runtime import PLUGIN_NAME, LogBuffer
 
 PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de"
@@ -37,7 +33,7 @@ class FakeRequest:
 
 class PanelTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        panel.RUNTIME.clear()
+        runtime.RUNTIME.clear()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.platform = {
@@ -128,8 +124,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             raise AssertionError(path)
 
         self.bridge.side_effect = fake
-        panel.note_received("wechat-test")
-        panel.note_sent("wechat-test")
+        runtime.note_received("wechat-test")
+        runtime.note_sent("wechat-test")
         self.plugin.alert_state["wechat-test"] = {
             "since": time.monotonic() - 50,
             "alerted": False,
@@ -246,7 +242,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_events_show_recent_important_kinds_newest_first(self):
         adapter = SimpleNamespace(cursor="950")
-        panel.register_adapter("wechat-test", adapter)
+        runtime.register_adapter("wechat-test", adapter)
         self.bridge.return_value = {
             "items": [
                 {"cursor": "800", "kind": "message.committed", "data": {}},
@@ -326,7 +322,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             "send-test", body={"thread_id": "wxid_x", "text": "hi"}
         )
         self.assertEqual(result["status"], "error")  # adapter not running
-        panel.register_adapter("wechat-test", adapter)
+        runtime.register_adapter("wechat-test", adapter)
         result = await self.call(
             "send-test", body={"thread_id": "wxid_x", "text": "hi"}
         )
@@ -402,7 +398,7 @@ class LogBufferTests(unittest.IsolatedAsyncioTestCase):
 
 class RuntimeHookTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        panel.RUNTIME.clear()
+        runtime.RUNTIME.clear()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         config = {
@@ -424,7 +420,7 @@ class RuntimeHookTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         await self.adapter.send_text("123@chatroom", "hello", "key")
-        snapshot = panel.runtime("wechat-test").snapshot()
+        snapshot = runtime.runtime("wechat-test").snapshot()
         self.assertEqual(snapshot["sentToday"], 1)
         self.assertIsNotNone(snapshot["lastSentAt"])
 
@@ -445,13 +441,12 @@ class LogoTests(unittest.TestCase):
     def test_adapter_registers_a_square_png_logo(self):
         from astrbot.core.platform.register import platform_registry
 
-        import main
-
         metadata = [p for p in platform_registry if p.name == "native_wechat"]
         self.assertEqual(len(metadata), 1)
-        self.assertEqual(metadata[0].logo_path, "logo.png")
+        self.assertEqual(metadata[0].logo_path, "../logo.png")
         # AstrBot resolves logo_path next to the adapter's module file.
-        logo = Path(main.__file__).with_name("logo.png").read_bytes()
+        module = Path(adapter_module.__file__)
+        logo = (module.parent / metadata[0].logo_path).read_bytes()
         self.assertTrue(logo.startswith(b"\x89PNG\r\n\x1a\n"))
         width = int.from_bytes(logo[16:20], "big")
         height = int.from_bytes(logo[20:24], "big")

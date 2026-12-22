@@ -67,7 +67,7 @@ $WX --account bot --json accounts status
 
 ## 4. 安装插件与平台配置
 
-把本仓库的 `main.py`、`panel.py`、`astrbot_compat.py`、`bridge_client.py`、`metadata.yaml`、`logo.png`、`requirements.txt`、`_conf_schema.json` 以及 `views/`、`.astrbot-plugin/` 两个目录复制到 `data/plugins/astrbot_plugin_personal_wechat/`。
+把本仓库的 `main.py`、`metadata.yaml`、`logo.png`、`requirements.txt`、`_conf_schema.json` 以及 `wechat/`、`views/`、`.astrbot-plugin/` 三个目录复制到 `data/plugins/astrbot_plugin_personal_wechat/`。
 
 `data/cmd_config.json` 的 `platform` 中追加（容器内路径）：
 

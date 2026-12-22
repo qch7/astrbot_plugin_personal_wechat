@@ -61,7 +61,7 @@ flowchart LR
 | 聊天模型 | 任何能在 AstrBot 里正常工作的提供商；要让模型看图，需要支持图片输入的模型 |
 | 语音转文字 | 在对应的 AstrBot 配置里开启，实测硅基流动 `FunAudioLLM/SenseVoiceSmall`（OpenAI Whisper API 类型） |
 
-从 0.10.0 更新时，请同时复制新增模块 `astrbot_compat.py`、`bridge_client.py` 和面板资源。建议先升级插件，再分别升级框架和桥接。参见[升级与回退计划](docs/UPGRADE-PLAN.md)及[变更说明](CHANGELOG.md)。
+从 0.10.0 更新时，请同时复制新增的 `wechat/` 目录和面板资源，插件目录根部遗留的 `panel.py` 可以删除。建议先升级插件，再分别升级框架和桥接。参见[升级与回退计划](docs/UPGRADE-PLAN.md)及[变更说明](CHANGELOG.md)。
 
 4.13.0 额外检查好友关系。关系未知、非好友、已屏蔽、企业或服务账号不会自动获准。4.30.5 中显式绑定配置的群由管理员管理，插件跳过该群的自动配置。
 
@@ -103,10 +103,15 @@ flowchart LR
 ## 目录
 
 ```text
-main.py                       插件入口与平台适配器
-astrbot_compat.py             运行时配置、绑定与人格兼容
-bridge_client.py              本机 HTTP 请求、错误解析与游标恢复
-panel.py                      管理面板后端路由
+main.py                       插件入口与 AstrBot 事件钩子
+wechat/adapter.py             平台适配器
+wechat/event.py               回复用的消息事件
+wechat/cron.py                定时提醒识别与正文清理
+wechat/text.py                文本、消息分段与文件名处理
+wechat/panel.py               管理面板后端路由
+wechat/runtime.py             运行计数与日志缓冲
+wechat/bridge_client.py       本机 HTTP 请求、错误解析与游标恢复
+wechat/astrbot_compat.py      运行时配置、绑定与人格兼容
 views/panel/                  管理面板页面（原生 HTML/CSS/JS）
 .astrbot-plugin/i18n/         面板标题等界面文字
 metadata.yaml                 插件信息
