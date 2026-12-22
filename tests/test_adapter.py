@@ -192,8 +192,8 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         plugin = NativeWeChatPlugin(SimpleNamespace(astrbot_config_mgr=manager))
-        plugin.fetch_group_name = AsyncMock(return_value="Test group")
-        plugin.apply_group_persona = AsyncMock()
+        plugin.profiles.fetch_group_name = AsyncMock(return_value="Test group")
+        plugin.profiles.apply_group_persona = AsyncMock()
         await plugin.initialize()
         self.assertEqual(plugin.config["groups"][0]["group_name"], "Test group")
         self.assertEqual(default, previous)
@@ -1441,7 +1441,9 @@ class ProfileAndAlertTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         self.assertTrue(
-            self.plugin.apply_profile_defaults(self.origin, profile, self.platform)
+            self.plugin.profiles.apply_profile_defaults(
+                self.origin, profile, self.platform
+            )
         )
         self.assertEqual(
             profile["platform_settings"]["id_whitelist"],
@@ -1450,7 +1452,9 @@ class ProfileAndAlertTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(profile["provider_ltm_settings"]["active_reply"]["enable"])
         profile.save_config.assert_called_once()
         self.assertFalse(
-            self.plugin.apply_profile_defaults(self.origin, profile, self.platform)
+            self.plugin.profiles.apply_profile_defaults(
+                self.origin, profile, self.platform
+            )
         )
         profile.save_config.assert_called_once()
 
@@ -1462,7 +1466,7 @@ class ProfileAndAlertTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         self.assertFalse(
-            self.plugin.apply_profile_defaults(
+            self.plugin.profiles.apply_profile_defaults(
                 self.origin, profile, {"id": "wechat", "context_messages": False}
             )
         )
@@ -1473,39 +1477,41 @@ class ProfileAndAlertTests(unittest.IsolatedAsyncioTestCase):
         statuses = iter(
             [(False, "账号已退出登录")] * 3 + [(True, "在线"), (True, "在线")]
         )
-        self.plugin.account_status = AsyncMock(side_effect=lambda _: next(statuses))
-        state = {}
+        self.plugin.monitor.account_status = AsyncMock(
+            side_effect=lambda _: next(statuses)
+        )
         send = self.plugin.context.send_message
-        await self.plugin.check_accounts([self.platform], state, 0)
-        await self.plugin.check_accounts([self.platform], state, 30)
+        await self.plugin.monitor.check_accounts([self.platform], 0)
+        await self.plugin.monitor.check_accounts([self.platform], 30)
         send.assert_not_awaited()
-        await self.plugin.check_accounts([self.platform], state, 61)
+        await self.plugin.monitor.check_accounts([self.platform], 61)
         send.assert_awaited_once()
         self.assertEqual(send.await_args.args[0], "qq:FriendMessage:1")
         self.assertIn("离线", send.await_args.args[1].chain[0].text)
-        await self.plugin.check_accounts([self.platform], state, 90)
+        await self.plugin.monitor.check_accounts([self.platform], 90)
         self.assertEqual(send.await_count, 2)
         self.assertIn("恢复", send.await_args.args[1].chain[0].text)
-        await self.plugin.check_accounts([self.platform], state, 120)
+        await self.plugin.monitor.check_accounts([self.platform], 120)
         self.assertEqual(send.await_count, 2)
 
     async def test_brief_disconnect_does_not_alert(self):
         statuses = iter([(False, "连接状态 connecting"), (True, "在线")])
-        self.plugin.account_status = AsyncMock(side_effect=lambda _: next(statuses))
-        state = {}
-        await self.plugin.check_accounts([self.platform], state, 0)
-        await self.plugin.check_accounts([self.platform], state, 30)
+        self.plugin.monitor.account_status = AsyncMock(
+            side_effect=lambda _: next(statuses)
+        )
+        await self.plugin.monitor.check_accounts([self.platform], 0)
+        await self.plugin.monitor.check_accounts([self.platform], 30)
         self.plugin.context.send_message.assert_not_awaited()
 
     async def test_failed_alert_session_does_not_block_others(self):
         self.plugin.config["alert_sessions"] = ["bad", "qq:FriendMessage:1"]
         send = self.plugin.context.send_message
         send.side_effect = [ValueError("bad session"), True]
-        await self.plugin.alert("test")
+        await self.plugin.monitor.alert("test")
         self.assertEqual(send.await_count, 2)
 
     async def test_account_status_rejects_nonlocal_bridge(self):
-        online, detail = await self.plugin.account_status(
+        online, detail = await self.plugin.monitor.account_status(
             {"server_url": "https://example.com"}
         )
         self.assertFalse(online)
@@ -1533,8 +1539,8 @@ class PersonaTests(unittest.IsolatedAsyncioTestCase):
         self.get = AsyncMock(return_value={})
         self.put = AsyncMock()
         self.patches = [
-            patch("main.sp.get_async", self.get),
-            patch("main.sp.put_async", self.put),
+            patch("wechat.profiles.sp.get_async", self.get),
+            patch("wechat.profiles.sp.put_async", self.put),
         ]
         for p in self.patches:
             p.start()
@@ -1546,7 +1552,7 @@ class PersonaTests(unittest.IsolatedAsyncioTestCase):
         }
 
     async def test_switch_preserves_history_and_only_changes_target(self):
-        await self.plugin.apply_group_persona(
+        await self.plugin.profiles.apply_group_persona(
             "wechat:GroupMessage:1@chatroom", self.profile, self.rule
         )
         self.cm.new_conversation.assert_awaited_once_with(
@@ -1562,13 +1568,13 @@ class PersonaTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_repeated_save_does_not_start_another_conversation(self):
         self.conversation.persona_id = "new"
-        await self.plugin.apply_group_persona("group", self.profile, self.rule)
-        await self.plugin.apply_group_persona("group", self.profile, self.rule)
+        await self.plugin.profiles.apply_group_persona("group", self.profile, self.rule)
+        await self.plugin.profiles.apply_group_persona("group", self.profile, self.rule)
         self.cm.new_conversation.assert_not_awaited()
 
     async def test_keep_history_updates_existing_conversation(self):
         self.rule["new_conversation_on_change"] = False
-        await self.plugin.apply_group_persona("group", self.profile, self.rule)
+        await self.plugin.profiles.apply_group_persona("group", self.profile, self.rule)
         self.cm.new_conversation.assert_not_awaited()
         self.cm.update_conversation.assert_awaited_once_with(
             "group", conversation_id="old-conversation", persona_id="new"
@@ -1576,14 +1582,14 @@ class PersonaTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_persona_keeps_existing_settings(self):
         self.pm.get_persona.side_effect = ValueError("not found")
-        await self.plugin.apply_group_persona("group", self.profile, self.rule)
+        await self.plugin.profiles.apply_group_persona("group", self.profile, self.rule)
         self.profile.save_config.assert_not_called()
         self.cm.new_conversation.assert_not_awaited()
         self.get.assert_not_awaited()
 
     async def test_session_override_is_changed_without_losing_other_options(self):
         self.get.return_value = {"persona_id": "override", "provider_id": "model"}
-        await self.plugin.apply_group_persona("group", self.profile, self.rule)
+        await self.plugin.profiles.apply_group_persona("group", self.profile, self.rule)
         self.put.assert_awaited_once_with(
             "umo",
             "group",
@@ -1593,8 +1599,10 @@ class PersonaTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_different_groups_use_different_personas(self):
         other = copy.deepcopy(self.profile)
-        await self.plugin.apply_group_persona("group-a", self.profile, self.rule)
-        await self.plugin.apply_group_persona(
+        await self.plugin.profiles.apply_group_persona(
+            "group-a", self.profile, self.rule
+        )
+        await self.plugin.profiles.apply_group_persona(
             "group-b", other, self.rule | {"persona_id": "another"}
         )
         self.assertEqual(
@@ -1648,14 +1656,14 @@ class PersonaTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         plugin = NativeWeChatPlugin(SimpleNamespace(astrbot_config_mgr=manager), config)
-        plugin.fetch_group_name = AsyncMock(return_value="Renamed group")
-        plugin.apply_group_persona = AsyncMock()
+        plugin.profiles.fetch_group_name = AsyncMock(return_value="Renamed group")
+        plugin.profiles.apply_group_persona = AsyncMock()
         await plugin.initialize()
         self.assertEqual(config["groups"][0]["group_name"], "Renamed group")
-        plugin.apply_group_persona.assert_awaited_once()
-        self.assertEqual(plugin.apply_group_persona.await_args.args[0], origin)
+        plugin.profiles.apply_group_persona.assert_awaited_once()
+        self.assertEqual(plugin.profiles.apply_group_persona.await_args.args[0], origin)
         config.save_config.assert_called_once()
-        plugin.fetch_group_name.return_value = None
+        plugin.profiles.fetch_group_name.return_value = None
         await plugin.initialize()
         self.assertEqual(config["groups"][0]["group_name"], "Renamed group")
 
@@ -1701,8 +1709,8 @@ class PersonaTests(unittest.IsolatedAsyncioTestCase):
                 ),
             )
             plugin = NativeWeChatPlugin(SimpleNamespace(astrbot_config_mgr=manager))
-            plugin.fetch_group_name = AsyncMock(return_value=None)
-            plugin.apply_group_persona = AsyncMock()
+            plugin.profiles.fetch_group_name = AsyncMock(return_value=None)
+            plugin.profiles.apply_group_persona = AsyncMock()
             await plugin.initialize()
             updated = manager.ucr.update_routing_data.await_args.args[0]
             self.assertEqual(next(iter(updated)), origin)
@@ -1712,7 +1720,7 @@ class PersonaTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(dict(old), before)
 
     async def test_group_name_fetch_rejects_nonlocal_host_before_reading_token(self):
-        result = await self.plugin.fetch_group_name(
+        result = await self.plugin.profiles.fetch_group_name(
             {"server_url": "https://example.com"}, "1@chatroom"
         )
         self.assertIsNone(result)

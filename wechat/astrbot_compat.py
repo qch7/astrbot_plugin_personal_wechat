@@ -1,6 +1,16 @@
 """Runtime configuration shared with the offline installer (no AstrBot imports)."""
 
 PERSONA_PATH = "agent.config.persona.persona_id"
+PLATFORM_TYPE = "native_wechat"
+
+
+def enabled_platforms(config):
+    """The enabled WeChat platforms in AstrBot's main configuration."""
+    return [
+        p
+        for p in config.get("platform", [])
+        if p.get("type") == PLATFORM_TYPE and p.get("enable")
+    ]
 
 
 def native_config(profile):

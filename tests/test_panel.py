@@ -126,7 +126,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.bridge.side_effect = fake
         runtime.note_received("wechat-test")
         runtime.note_sent("wechat-test")
-        self.plugin.alert_state["wechat-test"] = {
+        self.plugin.monitor.state["wechat-test"] = {
             "since": time.monotonic() - 50,
             "alerted": False,
             "detail": "连接状态 connecting",
@@ -429,9 +429,11 @@ class RuntimeHookTests(unittest.IsolatedAsyncioTestCase):
             SimpleNamespace(send_message=AsyncMock()),
             {"alert_sessions": ["qq:FriendMessage:1"]},
         )
-        plugin.account_status = AsyncMock(return_value=(False, "账号已退出登录"))
-        await plugin.check_accounts([{"id": "wechat-test"}], plugin.alert_state, 0)
-        entry = plugin.alert_state["wechat-test"]
+        plugin.monitor.account_status = AsyncMock(
+            return_value=(False, "账号已退出登录")
+        )
+        await plugin.monitor.check_accounts([{"id": "wechat-test"}], 0)
+        entry = plugin.monitor.state["wechat-test"]
         self.assertEqual(entry["detail"], "账号已退出登录")
         self.assertEqual(entry["since"], 0)
         self.assertIn("checked_at", entry)

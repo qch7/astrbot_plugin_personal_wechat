@@ -106,7 +106,9 @@ flowchart LR
 main.py                       插件入口与 AstrBot 事件钩子
 wechat/adapter.py             平台适配器
 wechat/event.py               回复用的消息事件
-wechat/cron.py                定时提醒识别与正文清理
+wechat/cron.py                定时提醒识别、正文清理与补发
+wechat/profiles.py            群与私聊的独立配置、路由和人格
+wechat/monitor.py             掉线监控与告警
 wechat/text.py                文本、消息分段与文件名处理
 wechat/panel.py               管理面板后端路由
 wechat/runtime.py             运行计数与日志缓冲

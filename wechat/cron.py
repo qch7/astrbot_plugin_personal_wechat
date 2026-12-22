@@ -6,6 +6,9 @@
 import re
 
 from astrbot.api import logger
+from astrbot.api.event import MessageChain
+
+from . import astrbot_compat as compat
 
 CRON_DELIVERED_EXTRA = "native_wechat_cron_delivered"
 CRON_ATTEMPT_EXTRA = "native_wechat_cron_attempted"
@@ -15,7 +18,7 @@ def wakeup_session(event):
     if (
         getattr(event, "event_kind", None) == "agent_wakeup"
         and getattr(event, "source", None) == "cron"
-        and event.get_platform_name() == "native_wechat"
+        and event.get_platform_name() == compat.PLATFORM_TYPE
     ):
         return event.unified_msg_origin
     return None
@@ -54,3 +57,31 @@ def cron_result_text(text):
     if re.fullmatch(r"task complete[.!。！]?", text, flags=re.I):
         return ""
     return text
+
+
+async def deliver_result(context, event, resp, session):
+    """Send a finished task's answer when the model did not send it itself."""
+    if event.get_extra(CRON_DELIVERED_EXTRA) or event.get_extra(CRON_ATTEMPT_EXTRA):
+        return
+    parts = session.split(":", 2)
+    if (
+        len(parts) != 3
+        or parts[1] not in ("GroupMessage", "FriendMessage")
+        or not parts[2]
+    ):
+        return
+    platform_id = parts[0]
+    platforms = compat.enabled_platforms(context.astrbot_config_mgr.default_conf)
+    if not any(p.get("id") == platform_id for p in platforms):
+        return
+    if resp is None or getattr(resp, "role", "assistant") != "assistant":
+        return
+    text = cron_result_text(getattr(resp, "completion_text", "") or "")
+    if not text:
+        return
+    try:
+        event.set_extra(CRON_ATTEMPT_EXTRA, True)
+        if await context.send_message(session, MessageChain().message(text)):
+            event.set_extra(CRON_DELIVERED_EXTRA, True)
+    except Exception as exc:  # e.g. proactive messages disabled
+        logger.error("Could not deliver scheduled WeChat message: %s", str(exc))

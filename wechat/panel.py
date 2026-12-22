@@ -24,6 +24,7 @@ try:  # Real requests inside AstrBot; tests patch this module attribute.
 except ImportError:  # pragma: no cover - older AstrBot without plugin views
     request = None
 
+from . import astrbot_compat as compat
 from . import bridge_client as client_api
 from .runtime import PLUGIN_NAME, runtime
 
@@ -217,12 +218,9 @@ class WeChatPanel:
             return "?"
 
     def platforms(self):
-        config = self.plugin.context.astrbot_config_mgr.default_conf
-        return [
-            p
-            for p in config.get("platform", [])
-            if p.get("type") == "native_wechat" and p.get("enable")
-        ]
+        return compat.enabled_platforms(
+            self.plugin.context.astrbot_config_mgr.default_conf
+        )
 
     def platform(self, platform_id=None):
         platform_id = platform_id if platform_id is not None else self.query("platform")
@@ -286,7 +284,7 @@ class WeChatPanel:
         except (PanelError, aiohttp.ClientError, TimeoutError, OSError) as exc:
             error = str(exc) if isinstance(exc, PanelError) else type(exc).__name__
         own = (account or {}).get("ownUsername")
-        alert_entry = dict((getattr(self.plugin, "alert_state", {}) or {}).get(pid, {}))
+        alert_entry = dict(self.plugin.monitor.state.get(pid, {}))
         since = alert_entry.get("since")
         offline_for = (
             max(0, int(time.monotonic() - since))
@@ -326,7 +324,7 @@ class WeChatPanel:
             "botName": await self.contact_name(platform, own) if own else None,
             "runtime": runtime(pid).snapshot(),
             "alerts": {
-                "sessions": self.plugin.alert_sessions(),
+                "sessions": self.plugin.monitor.sessions(),
                 "afterSeconds": max(
                     30, int(self.plugin.config.get("alert_after_seconds", 120) or 120)
                 ),

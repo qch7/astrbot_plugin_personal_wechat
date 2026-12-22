@@ -131,7 +131,16 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
                             "from data.plugins.astrbot_plugin_personal_wechat import main; "
                             "from astrbot.core.platform.register import platform_cls_map; "
                             "assert platform_cls_map['native_wechat'] is main.NativeWeChatAdapter; "
-                            "assert main.WeChatPanel.__module__.startswith('data.plugins.')",
+                            "assert main.WeChatPanel.__module__.startswith('data.plugins.'); "
+                            # AstrBot binds hooks only when the main module defines them.
+                            "from astrbot.core.star.star_handler import star_handlers_registry as r; "
+                            "assert len(r.get_handlers_by_module_name(main.__name__)) == 3 == len(list(r)); "
+                            # The logo resolves next to the installed adapter module.
+                            "import inspect, pathlib; "
+                            "from astrbot.core.platform.register import platform_registry; "
+                            "logo = next(p for p in platform_registry if p.name == 'native_wechat').logo_path; "
+                            "adapter = pathlib.Path(inspect.getfile(main.NativeWeChatAdapter)); "
+                            "assert (adapter.parent / logo).is_file()",
                         ],
                         env={
                             **os.environ,
@@ -177,13 +186,13 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
         self.context.conversation_manager = SimpleNamespace(
             get_curr_conversation_id=AsyncMock(return_value=None)
         )
-        self.plugin.fetch_group_name = AsyncMock(return_value="Group")
+        self.plugin.profiles.fetch_group_name = AsyncMock(return_value="Group")
         with (
             patch(
                 "astrbot.core.astrbot_config_mgr.get_astrbot_config_path",
                 return_value=str(self.root),
             ),
-            patch("main.sp.get_async", AsyncMock(return_value={})),
+            patch("wechat.profiles.sp.get_async", AsyncMock(return_value={})),
             patch(
                 "wechat.astrbot_compat.persona_overrides", AsyncMock(return_value={})
             ),
@@ -206,9 +215,9 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
             )
             if "agent" in defaults:
                 prefs.session_get.return_value = {"profile_id": "manual"}
-                self.plugin.apply_group_persona = AsyncMock()
+                self.plugin.profiles.apply_group_persona = AsyncMock()
                 await self.plugin.initialize()
-                self.plugin.apply_group_persona.assert_not_awaited()
+                self.plugin.profiles.apply_group_persona.assert_not_awaited()
                 self.assertEqual(len(manager.confs), 3)
             await self.plugin.terminate()
 
@@ -241,10 +250,10 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
                 "wechat.astrbot_compat.set_persona_override",
                 AsyncMock(side_effect=update),
             ) as setter,
-            patch("main.sp.put_async", AsyncMock()) as legacy,
+            patch("wechat.profiles.sp.put_async", AsyncMock()) as legacy,
         ):
             for _ in range(2):
-                await self.plugin.apply_group_persona(
+                await self.plugin.profiles.apply_group_persona(
                     ORIGIN, native, {"persona_id": "new"}
                 )
             self.context.conversation_manager.new_conversation.assert_awaited_once()
