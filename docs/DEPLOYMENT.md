@@ -102,13 +102,13 @@ python3 scripts/install_plugin.py \
 
 重新启动 AstrBot。插件首次加载时，给未绑定独立配置的目标群创建独立配置，清空该群额外的模型唤醒前缀并设置指定模型。如果目标群已匹配其他配置，插件会保留它；请在 AstrBot WebUI 中检查该配置的模型和唤醒设置。
 
-手动安装时，把根目录的 `main.py`、`metadata.yaml`、`logo.png`、`requirements.txt`、`_conf_schema.json` 以及 `wechat/`、`views/`、`.astrbot-plugin/` 三个目录放进 `data/plugins/astrbot_plugin_personal_wechat/`，再按 [示例](../examples/platform.example.json) 追加平台配置。`chat_provider_id` 是必填项。
+手动安装时，把根目录的 `main.py`、`metadata.yaml`、`logo.png`、`requirements.txt`、`_conf_schema.json` 以及 `wechat/`、`views/`、`.astrbot-plugin/` 三个目录放进 `data/plugins/astrbot_plugin_native_wechat/`，再按 [示例](../examples/platform.example.json) 追加平台配置。`chat_provider_id` 是必填项。
 
 ## 6. 验证收发
 
 用另一个微信号在目标群中，从成员选择器选中 @测试号，发送一句简短问题。不要只手打昵称，也不要用测试号自己发送。
 
-可检查 AstrBot 的 `data/plugin_data/astrbot_plugin_personal_wechat/wechat_personal-state.health.json` 是否持续更新、`connected` 是否为 `online`。文件名以平台 ID 开头；它表示桥接轮询状态，不保证模型调用和发送都成功。最终以群内收到回复和发送回执为准。
+可检查 AstrBot 的 `data/plugin_data/astrbot_plugin_native_wechat/wechat_personal-state.health.json` 是否持续更新、`connected` 是否为 `online`。文件名以平台 ID 开头；它表示桥接轮询状态，不保证模型调用和发送都成功。最终以群内收到回复和发送回执为准。
 
 本项目实测时使用 `qwen-flash`；任何能在 AstrBot 正常工作的文字聊天提供商都可以自行验证。回复风格仍受 AstrBot 人设影响。
 

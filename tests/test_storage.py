@@ -19,7 +19,7 @@ class StorageTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         use_data_root(self, self.root)
-        self.data = self.root / "data/plugin_data/astrbot_plugin_personal_wechat"
+        self.data = self.root / "data/plugin_data/astrbot_plugin_native_wechat"
         self.legacy = self.root / "private/wechat-test-state.json"
         self.legacy.parent.mkdir()
 

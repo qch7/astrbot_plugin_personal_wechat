@@ -102,7 +102,7 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
                     "demo",
                 ]
                 result = subprocess.run(command, capture_output=True)
-                installed = target / "data/plugins/astrbot_plugin_personal_wechat"
+                installed = target / "data/plugins/astrbot_plugin_native_wechat"
                 if name == "external":
                     self.assertEqual(result.returncode, 2)
                     self.assertFalse(installed.exists())
@@ -129,7 +129,7 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
                         [
                             sys.executable,
                             "-c",
-                            "from data.plugins.astrbot_plugin_personal_wechat import main; "
+                            "from data.plugins.astrbot_plugin_native_wechat import main; "
                             "from astrbot.core.platform.register import platform_cls_map; "
                             "assert platform_cls_map['native_wechat'] is main.NativeWeChatAdapter; "
                             "assert main.WeChatPanel.__module__.startswith('data.plugins.'); "

@@ -8,7 +8,7 @@ from datetime import datetime
 
 from astrbot.api import logger
 
-PLUGIN_NAME = "astrbot_plugin_personal_wechat"
+PLUGIN_NAME = "astrbot_plugin_native_wechat"
 LOG_CAPACITY = 500
 
 

@@ -2,6 +2,18 @@
 
 配置项的完整说明见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。
 
+## 0.12.0 · 2026-12-22
+
+- 插件名改回 `astrbot_plugin_native_wechat`，与插件市场原有条目一致，从市场安装 0.9.1 的用户可以直接更新。功能没有变化，GitHub 仓库名和平台类型 `native_wechat` 也不变。
+- **从 0.9.1 及更早版本更新**：插件名没变，不需要改名，跳过 0.10.0 的迁移步骤。更新后要重启 AstrBot，只重载插件不会重启正在运行的微信适配器；桥接与 AstrBot 共用网络命名空间时，随后重启一次桥接容器。
+- **从 0.10.0 至 0.11.1 更新**：这几个版本的插件名是 `astrbot_plugin_personal_wechat`，需要手动迁移：
+  1. 停止 AstrBot。
+  2. 把 `data/plugins/astrbot_plugin_personal_wechat/` 换成新版本的 `data/plugins/astrbot_plugin_native_wechat/`，两个目录不能同时存在。
+  3. 把 `data/config/astrbot_plugin_personal_wechat_config.json` 重命名为 `astrbot_plugin_native_wechat_config.json`，保留群人格、掉线提醒等插件配置。
+  4. 如果有 `data/plugin_data/astrbot_plugin_personal_wechat/`（0.11.1 才有），把它重命名为 `astrbot_plugin_native_wechat/`。漏掉这一步会丢失消息读取位置，可能重复回复旧消息。
+  5. 如果某个配置的 `plugin_set` 列了插件名，换成新的插件名；`["*"]` 不用改。
+  6. 启动 AstrBot；桥接与 AstrBot 共用网络命名空间时，随后重启一次桥接容器。
+
 ## 0.11.1 · 2026-12-22
 
 - 事件游标、已处理消息、`.health.json` 和图片语音缓存改存到 `data/plugin_data/astrbot_plugin_personal_wechat/`，平台配置不再需要 `state_file`。

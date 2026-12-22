@@ -46,7 +46,7 @@ def main():
         parser.error("Provider ID is missing or disabled in AstrBot")
     if native_config(config) is None:
         parser.error("Select the native AstrBot runtime before installing")
-    target = root / "data/plugins/astrbot_plugin_personal_wechat"
+    target = root / "data/plugins/astrbot_plugin_native_wechat"
     if target.exists() or any(
         p.get("id") == args.platform_id for p in config.get("platform", [])
     ):
