@@ -22,10 +22,11 @@ class NativeWeChatEvent(AstrMessageEvent):
         self.delivery = 0
 
     async def send(self, message: MessageChain):
-        segments = outgoing_segments(message.chain, self.platform.send_images)
+        sender = self.platform.sender
+        segments = outgoing_segments(message.chain, sender.send_images)
         if not segments:
             return
-        if not self.platform.is_directed(self.message_obj):
+        if not self.platform.policy.is_directed(self.message_obj):
             # Context-only messages never get replies (e.g. proactive replies or
             # plugins reacting to every group message); drop instead of failing.
             logger.info("Native WeChat dropped a reply to an unmentioned message")
@@ -39,17 +40,13 @@ class NativeWeChatEvent(AstrMessageEvent):
             # Only the first text part of the first reply @-mentions the asker.
             mention = self.delivery == 0 and kind == "text"
             self.delivery += 1
-            if kind == "text":
-                await self.platform.send_text(
-                    thread,
-                    value,
-                    key,
-                    self.platform.mention_for(self.message_obj) if mention else None,
-                )
-            elif kind == "image":
-                await self.platform.send_image(thread, value, key)
-            else:
-                await self.platform.send_file(thread, value, key)
+            await sender.send_segment(
+                thread,
+                kind,
+                value,
+                key,
+                sender.mention_for(self.message_obj) if mention else None,
+            )
         await super().send(message)
 
     async def send_streaming(self, generator, use_fallback=False):

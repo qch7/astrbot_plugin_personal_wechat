@@ -104,7 +104,11 @@ flowchart LR
 
 ```text
 main.py                       插件入口与 AstrBot 事件钩子
-wechat/adapter.py             平台适配器
+wechat/adapter.py             平台适配器：轮询、消息转换与主动发送
+wechat/access.py              群与好友准入、@ 判断
+wechat/names.py               群昵称与好友名缓存
+wechat/media.py               图片、语音、文件的接收与附加
+wechat/sender.py              文字、图片、文件发送与回执确认
 wechat/event.py               回复用的消息事件
 wechat/cron.py                定时提醒识别、正文清理与补发
 wechat/profiles.py            群与私聊的独立配置、路由和人格
@@ -112,7 +116,7 @@ wechat/monitor.py             掉线监控与告警
 wechat/text.py                文本、消息分段与文件名处理
 wechat/panel.py               管理面板后端路由
 wechat/runtime.py             运行计数与日志缓冲
-wechat/bridge_client.py       本机 HTTP 请求、错误解析与游标恢复
+wechat/bridge_client.py       桥接账号连接、HTTP 请求、错误解析与游标恢复
 wechat/astrbot_compat.py      运行时配置、绑定与人格兼容
 views/panel/                  管理面板页面（原生 HTML/CSS/JS）
 .astrbot-plugin/i18n/         面板标题等界面文字
@@ -124,7 +128,7 @@ scripts/setup_bridge.py       生成本机桥接配置
 scripts/wx                    调用独立安装的桥接 CLI
 scripts/install_plugin.py     安装插件、备份并追加平台配置
 examples/platform.example.json  平台配置示例（占位数据）
-tests/                        自动测试
+tests/                        自动测试，按 wechat/ 的模块划分
 docs/                         部署、Docker、配置与故障排查
 CHANGELOG.md                  更新日志
 OPEN_SOURCE.md                依赖、参考项目与许可证说明

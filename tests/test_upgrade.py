@@ -49,9 +49,9 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
             "mention_sender": True,
         }
         self.adapter = NativeWeChatAdapter(self.platform, {}, asyncio.Queue())
-        self.adapter.modern = True
-        self.adapter.own_id = "bot"
-        self.adapter.request = AsyncMock()
+        self.adapter.account.modern = True
+        self.adapter.account.own_id = "bot"
+        self.adapter.account.request = AsyncMock()
         self.context = SimpleNamespace(
             astrbot_config_mgr=SimpleNamespace(
                 default_conf={"platform": [self.platform]}
@@ -299,8 +299,8 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
                 )
             )
         )
-        self.adapter.send_text = AsyncMock()
-        self.adapter.member_name = AsyncMock(return_value="Member")
+        self.adapter.sender.send_text = AsyncMock()
+        self.adapter.names.member_name = AsyncMock(return_value="Member")
 
         async def send(session, chain):
             await self.adapter.send_by_session(MessageSession.from_str(session), chain)
@@ -325,7 +325,7 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
             await self.plugin.deliver_wakeup_result(event, done, text)
             self.context.send_message.assert_awaited_once()
             self.assertEqual(
-                self.adapter.send_text.await_args.args[3]["userId"], "member"
+                self.adapter.sender.send_text.await_args.args[3]["userId"], "member"
             )
 
     async def test_expired_cursor_resumes_before_busy_window(self):
@@ -354,21 +354,23 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
 
         self.adapter.started = now - timedelta(seconds=50)
         self.adapter.cursor = "1"
-        self.adapter.request.side_effect = request
+        self.adapter.account.request.side_effect = request
         page = await self.adapter.event_page()
         self.assertEqual(page["items"][0]["cursor"], "151")
-        self.assertLess(self.adapter.request.await_count, 15)
+        self.assertLess(self.adapter.account.request.await_count, 15)
         self.assertEqual(self.adapter.cursor, "1")
 
     async def test_empty_page_and_auth_failure(self):
-        self.adapter.request.return_value = {"items": [], "nextCursor": "123"}
+        self.adapter.account.request.return_value = {"items": [], "nextCursor": "123"}
         await self.adapter.event_page()
         self.assertEqual(self.adapter.cursor, "123")
-        self.adapter.request.side_effect = bridge.BridgeHTTPError(403, "forbidden")
+        self.adapter.account.request.side_effect = bridge.BridgeHTTPError(
+            403, "forbidden"
+        )
         with self.assertRaises(bridge.BridgeHTTPError):
             await self.adapter.event_page()
         self.assertEqual(self.adapter.cursor, "123")
-        self.assertEqual(self.adapter.request.await_count, 2)
+        self.assertEqual(self.adapter.account.request.await_count, 2)
         with self.assertRaises(ValueError):
             self.adapter.checkpoint("invalid")
 
@@ -388,17 +390,17 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
             ({"classification": {"category": "business"}}, False),
             ({"username": "other"}, False),
         ]:
-            self.adapter.thread_kinds.clear()
-            self.adapter.request.side_effect = [thread, friend | changes]
-            self.assertEqual(await self.adapter.thread_allowed("user"), expected)
-        self.adapter.thread_kinds.clear()
-        self.adapter.request.side_effect = [
+            self.adapter.policy.thread_kinds.clear()
+            self.adapter.account.request.side_effect = [thread, friend | changes]
+            self.assertEqual(await self.adapter.policy.thread_allowed("user"), expected)
+        self.adapter.policy.thread_kinds.clear()
+        self.adapter.account.request.side_effect = [
             thread | {"classification": {"category": "openim"}}
         ]
-        self.assertFalse(await self.adapter.thread_allowed("user"))
+        self.assertFalse(await self.adapter.policy.thread_allowed("user"))
 
     async def test_reconcile_timeout_by_key_without_resending(self):
-        self.adapter.request.side_effect = [
+        self.adapter.account.request.side_effect = [
             TimeoutError(),
             {
                 "state": "accepted",
@@ -406,12 +408,14 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
                 "destination": "123@chatroom",
             },
         ]
-        await self.adapter.send_text("123@chatroom", "test", "one")
+        await self.adapter.sender.send_text("123@chatroom", "test", "one")
         self.assertEqual(
-            [c.args[0] for c in self.adapter.request.await_args_list], ["POST", "GET"]
+            [c.args[0] for c in self.adapter.account.request.await_args_list],
+            ["POST", "GET"],
         )
         self.assertEqual(
-            self.adapter.request.await_args.args[1], "/sends/by-idempotency-key?key=one"
+            self.adapter.account.request.await_args.args[1],
+            "/sends/by-idempotency-key?key=one",
         )
 
     async def test_media_unsupported_is_terminal(self):
@@ -423,7 +427,7 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
             "accountId": "offline",
             "threadId": "123@chatroom",
         }
-        self.adapter.request.side_effect = [
+        self.adapter.account.request.side_effect = [
             {"id": "source"},
             job,
             job | {"state": "unsupported"},
@@ -432,10 +436,12 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
             patch("wechat.adapter.asyncio.sleep", AsyncMock()),
             self.assertRaisesRegex(RuntimeError, "unsupported"),
         ):
-            await self.adapter.send_file(
+            await self.adapter.sender.send_file(
                 "123@chatroom", File(name="note.txt", file=str(file)), "once"
             )
-        self.assertEqual(self.adapter.request.await_args.args[1], "/media-jobs/job")
+        self.assertEqual(
+            self.adapter.account.request.await_args.args[1], "/media-jobs/job"
+        )
 
     async def test_panel_uses_new_routes_and_filters_event_fields(self):
         view = self.plugin.panel
@@ -475,7 +481,7 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
         extras = {}
         event.get_extra = extras.get
         event.set_extra = extras.__setitem__
-        self.adapter.send_text = AsyncMock(side_effect=TimeoutError())
+        self.adapter.sender.send_text = AsyncMock(side_effect=TimeoutError())
         token = current_message_event.set(event)
         try:
             from astrbot.api.event import MessageChain
@@ -492,7 +498,7 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
         finally:
             current_message_event.reset(token)
         self.context.send_message.assert_not_awaited()
-        self.assertIsNone(self.adapter.send_text.await_args.args[3])
+        self.assertIsNone(self.adapter.sender.send_text.await_args.args[3])
 
     async def test_modern_image_transfer_when_automatic_download_is_off(self):
         asset = {
@@ -503,24 +509,26 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
             "accountId": "offline",
             "messageId": "msg",
         }
-        self.adapter.request.side_effect = [
+        self.adapter.account.request.side_effect = [
             {"items": [asset]},
             {"id": "job"},
             {"items": [asset | {"state": "available"}]},
         ]
-        self.adapter.save_asset = AsyncMock(return_value="image")
+        self.adapter.media.save_asset = AsyncMock(return_value="image")
         with patch("wechat.adapter.asyncio.sleep", AsyncMock()):
-            self.assertEqual(await self.adapter.download_media("msg", "image"), "image")
+            self.assertEqual(
+                await self.adapter.media.download_media("msg", "image"), "image"
+            )
         self.assertEqual(
-            self.adapter.request.await_args_list[1].args,
+            self.adapter.account.request.await_args_list[1].args,
             ("POST", "/messages/msg/media-transfers"),
         )
 
     async def test_modern_poll_invalidates_friend_on_contact_change(self):
         self.platform["token_file"] = str(self.root / "token")
         Path(self.platform["token_file"]).write_text("test")
-        self.adapter.thread_kinds["user"] = ("direct", float("inf"))
-        self.adapter.request.side_effect = [
+        self.adapter.policy.thread_kinds["user"] = ("direct", float("inf"))
+        self.adapter.account.request.side_effect = [
             {"version": {"apiVersion": 1, "version": "4.13.0"}},
             {"id": "offline", "authenticated": True, "ownUsername": "bot"},
             {
@@ -551,6 +559,6 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
             self.assertRaises(asyncio.CancelledError),
         ):
             await self.adapter.run()
-        self.assertFalse(self.adapter.is_private_thread("user"))
+        self.assertFalse(self.adapter.policy.is_private_thread("user"))
         self.assertEqual(self.adapter.cursor, "11")
         self.assertTrue(self.adapter._event_queue.empty())

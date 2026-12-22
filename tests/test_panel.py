@@ -241,7 +241,9 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(kwargs["headers"]["Idempotency-Key"])
 
     async def test_events_show_recent_important_kinds_newest_first(self):
-        adapter = SimpleNamespace(cursor="950")
+        adapter = SimpleNamespace(
+            cursor="950", account=SimpleNamespace(version_checked_at=None)
+        )
         runtime.register_adapter("wechat-test", adapter)
         self.bridge.return_value = {
             "items": [
@@ -316,7 +318,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_send_test_is_limited_to_reply_threads(self):
         adapter = SimpleNamespace(
-            thread_allowed=AsyncMock(return_value=False), send_text=AsyncMock()
+            policy=SimpleNamespace(thread_allowed=AsyncMock(return_value=False)),
+            sender=SimpleNamespace(send_text=AsyncMock()),
         )
         result = await self.call(
             "send-test", body={"thread_id": "wxid_x", "text": "hi"}
@@ -327,19 +330,19 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             "send-test", body={"thread_id": "wxid_x", "text": "hi"}
         )
         self.assertEqual(result["status"], "error")
-        adapter.send_text.assert_not_awaited()
+        adapter.sender.send_text.assert_not_awaited()
         result = await self.call(
             "send-test", body={"thread_id": "123@chatroom", "text": "x" * 501}
         )
         self.assertEqual(result["status"], "error")
-        adapter.thread_allowed.return_value = True
+        adapter.policy.thread_allowed.return_value = True
         result = await self.call(
             "send-test", body={"thread_id": "123@chatroom", "text": " test "}
         )
         self.assertEqual(result["status"], "ok")
-        args = adapter.send_text.await_args.args
+        args = adapter.sender.send_text.await_args.args
         self.assertEqual(args[:2], ("123@chatroom", "test"))
-        adapter.send_text.side_effect = RuntimeError("delivery is unconfirmed")
+        adapter.sender.send_text.side_effect = RuntimeError("delivery is unconfirmed")
         result = await self.call(
             "send-test", body={"thread_id": "123@chatroom", "text": "again"}
         )
@@ -412,14 +415,14 @@ class RuntimeHookTests(unittest.IsolatedAsyncioTestCase):
         self.adapter = NativeWeChatAdapter(config, {}, asyncio.Queue())
 
     async def test_send_text_counts_confirmed_sends(self):
-        self.adapter.request = AsyncMock(
+        self.adapter.account.request = AsyncMock(
             return_value={
                 "id": "send1",
                 "state": "accepted",
                 "destination": "123@chatroom",
             }
         )
-        await self.adapter.send_text("123@chatroom", "hello", "key")
+        await self.adapter.sender.send_text("123@chatroom", "hello", "key")
         snapshot = runtime.runtime("wechat-test").snapshot()
         self.assertEqual(snapshot["sentToday"], 1)
         self.assertIsNotNone(snapshot["lastSentAt"])

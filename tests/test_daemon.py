@@ -112,21 +112,23 @@ class DaemonTests(unittest.IsolatedAsyncioTestCase):
                     async with aiohttp.ClientSession(
                         headers=headers, trust_env=False
                     ) as client:
-                        adapter.http = client
-                        await adapter.check_version()
-                        status = await adapter.request("GET", "/v1/status")
+                        adapter.account.http = client
+                        await adapter.account.check_version()
+                        status = await adapter.account.request("GET", "/v1/status")
                         self.assertEqual(
-                            adapter.modern,
+                            adapter.account.modern,
                             int(status["version"]["version"].split(".")[0]) >= 4,
                         )
-                        account = await adapter.request("GET", "")
+                        account = await adapter.account.request("GET", "")
                         self.assertEqual(account["id"], "offline")
                         self.assertFalse(account["authenticated"])
                         self.assertIsInstance(
                             (await adapter.event_page())["items"], list
                         )
                         with self.assertRaises(bridge_client.BridgeHTTPError) as error:
-                            await adapter.request("GET", "/messages/not-a-real-message")
+                            await adapter.account.request(
+                                "GET", "/messages/not-a-real-message"
+                            )
                         self.assertTrue(error.exception.code)
             finally:
                 if proc.poll() is None:

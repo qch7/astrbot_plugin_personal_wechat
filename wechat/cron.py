@@ -24,6 +24,22 @@ def wakeup_session(event):
     return None
 
 
+def current_event(session):
+    """Match legacy cron events and 4.30 wakeups by their exact target."""
+    try:
+        from astrbot.core.platform.astr_message_event import current_message_event
+    except ImportError:
+        return None
+    event = current_message_event.get()
+    if event is None:
+        return None
+    if event.get_platform_name() == "cron":
+        target = (event.get_extra("cron_payload") or {}).get("session")
+    else:
+        target = wakeup_session(event)
+    return event if target == session else None
+
+
 async def cron_creator(event):
     """Fetch a live task only. A one-shot job can be gone before its turn runs."""
     if not wakeup_session(event):

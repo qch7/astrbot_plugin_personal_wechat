@@ -260,8 +260,8 @@ class WeChatPanel:
     def modern(self, platform):
         pid = platform.get("id")
         adapter = runtime(pid).adapter
-        if getattr(adapter, "version_checked_at", None) is not None:
-            return adapter.modern
+        if adapter and adapter.account.version_checked_at is not None:
+            return adapter.account.modern
         return self.modern_platforms.get(pid, False)
 
     # ----- dashboard ----------------------------------------------------
@@ -576,13 +576,13 @@ class WeChatPanel:
             if (
                 not client_api.private_peer(thread)
                 or not adapter
-                or not adapter.friend_permitted(thread_id)
+                or not adapter.policy.friend_permitted(thread_id)
             ):
                 return False
-            cached = adapter.thread_kinds.get(thread_id)
+            cached = adapter.policy.thread_kinds.get(thread_id)
             if not cached or cached[1] <= time.monotonic():
                 return None
-            return adapter.is_private_thread(thread_id)
+            return adapter.policy.is_private_thread(thread_id)
         return True
 
     async def threads(self):
@@ -654,14 +654,14 @@ class WeChatPanel:
             raise PanelError("微信适配器没有在运行")
         try:
             # Same rule as replies: approved groups and admitted private chats.
-            allowed = await adapter.thread_allowed(thread)
+            allowed = await adapter.policy.thread_allowed(thread)
         except RuntimeError as exc:
             raise PanelError(f"查询会话失败：{exc}") from exc
         if not allowed:
             raise PanelError("机器人不在这个会话里回复，不能发测试消息")
         key = hashlib.sha256(f"panel:{thread}:{time.time_ns()}".encode()).hexdigest()
         try:
-            await adapter.send_text(thread, text, key)
+            await adapter.sender.send_text(thread, text, key)
         except (RuntimeError, ValueError) as exc:
             raise PanelError(f"发送失败：{exc}") from exc
         logger.info(

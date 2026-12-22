@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -11,6 +12,8 @@ import aiohttp
 LOCAL_BRIDGE = "http://127.0.0.1:6174"
 JSON_LIMIT = 16 * 1024 * 1024
 PAGE_SIZE = 100
+IMAGE_MAX_BYTES = 26214383  # bridge mediaSendMaxBytes.image
+FILE_MAX_BYTES = 50 * 1024 * 1024
 
 
 class BridgeHTTPError(RuntimeError):
@@ -130,3 +133,53 @@ async def recent_page(request, cursor, cutoff):
                 raise
         low = mid + 1
     return await request("GET", f"/events?after={low}&limit={PAGE_SIZE}")
+
+
+class BridgeAccount:
+    """One bridge account: its HTTP session, API generation and own WeChat ID."""
+
+    def __init__(self, account_id):
+        self.id = account_id
+        self.prefix = account_prefix(account_id)
+        self.own_id = ""
+        self.http = None
+        self.modern = False
+        self.version_checked_at = None
+
+    def open(self, token):
+        self.http = aiohttp.ClientSession(
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=aiohttp.ClientTimeout(total=30),
+            trust_env=False,
+        )
+
+    async def close(self):
+        if self.http and not self.http.closed:
+            await self.http.close()
+
+    async def request(self, method, path, **kwargs):
+        target = path if path == "/v1/status" else self.prefix + path
+        return await request_local(self.http, method, target, **kwargs)
+
+    async def check_version(self):
+        """Detect the bridge generation once a minute; return whether it changed."""
+        now = time.monotonic()
+        if self.version_checked_at is not None and now - self.version_checked_at < 60:
+            return False
+        modern = modern_bridge(await self.request("GET", "/v1/status"))
+        changed = modern != self.modern
+        self.modern = modern
+        self.version_checked_at = now
+        return changed
+
+    async def request_bytes(self, path, limit):
+        """Read a whole response body (a single read() may return only part)."""
+        async with self.http.get(
+            LOCAL_BRIDGE + self.prefix + path, allow_redirects=False
+        ) as response:
+            if response.status != 200:
+                raise BridgeHTTPError(response.status)
+            data = await read_bytes(response, limit)
+        if not data:
+            raise ValueError("WeChat media is empty")
+        return data
