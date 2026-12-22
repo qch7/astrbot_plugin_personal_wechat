@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,6 +22,9 @@ def main():
     root = args.astrbot_root.expanduser().resolve()
     runtime = args.runtime_dir.expanduser().resolve()
     project = Path(__file__).resolve().parent.parent
+    sys.path.insert(0, str(project))
+    from astrbot_compat import native_config
+
     config_path = root / "data/cmd_config.json"
     original = config_path.read_bytes()
     config = json.loads(original.decode("utf-8-sig"))
@@ -40,8 +44,8 @@ def main():
     )
     if not provider:
         parser.error("Provider ID is missing or disabled in AstrBot")
-    if config.get("agent_runner", {}).get("runner_type") != "local":
-        parser.error("This version requires AstrBot's local agent runner")
+    if native_config(config) is None:
+        parser.error("Select the native AstrBot runtime before installing")
     target = root / "data/plugins/astrbot_plugin_personal_wechat"
     if target.exists() or any(
         p.get("id") == args.platform_id for p in config.get("platform", [])
@@ -73,6 +77,8 @@ def main():
     for name in (
         "main.py",
         "panel.py",
+        "astrbot_compat.py",
+        "bridge_client.py",
         "metadata.yaml",
         "logo.png",
         "requirements.txt",

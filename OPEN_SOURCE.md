@@ -1,18 +1,18 @@
 # 构建来源、依赖与开源说明
 
-核验日期：2026-10-28。本项目不是从零实现微信通信协议，而是在现有项目提供的接口上实现 AstrBot 平台适配。下文区分实际依赖、接口参考和开发工具。
+2026-12-22 补充目标版本核验。本项目不是从零实现微信通信协议，而是在现有项目提供的接口上实现 AstrBot 平台适配。下文区分实际依赖、接口参考和开发工具。
 
 ## 1. 实际运行依赖
 
 | 项目 | 在本项目中的作用 | 版本 / 参考点 | 许可说明 |
 | --- | --- | --- | --- |
-| [AstrBot](https://github.com/AstrBotDevs/AstrBot) | 提供插件加载、消息事件、平台注册、模型调用、人设、上下文和群配置路由 | 本地实测 4.29.3 | 本地发行包 `LICENSE` 为 GNU AGPL v3；上游许可见 [LICENSE](https://github.com/AstrBotDevs/AstrBot/blob/master/LICENSE) |
-| [agent-wechat](https://github.com/thisnick/agent-wechat) | 提供微信扫码登录、消息同步、群信息、原生收发及本机 HTTP API | npm `@agent-wechat/cli@1.1.0`；发布清单指向提交 [`12c3c335d1a180b12b035be8844ed6f896b0cc46`](https://github.com/thisnick/agent-wechat/tree/12c3c335d1a180b12b035be8844ed6f896b0cc46) | 该提交未发现仓库根目录许可证；npm 清单未声明 license；GitHub 未识别仓库级许可证。应向上游确认使用与再分发条款 |
+| [AstrBot](https://github.com/AstrBotDevs/AstrBot) | 提供插件加载、消息事件、平台注册、模型调用、人设、上下文和群配置路由 | 4.29.4 和 4.30.5 回归 | 本地发行包 `LICENSE` 为 GNU AGPL v3；上游许可见 [LICENSE](https://github.com/AstrBotDevs/AstrBot/blob/master/LICENSE) |
+| [agent-wechat](https://github.com/thisnick/agent-wechat) | 提供微信扫码登录、消息同步、群信息、原生收发及本机 HTTP API | 1.5.1 和 4.13.0 原生程序 | v4.13.0 的仓库与 CLI 清单声明 MIT，见 [LICENSE](https://github.com/thisnick/agent-wechat/blob/v4.13.0/LICENSE) |
 | [aiohttp](https://github.com/aio-libs/aiohttp) | 插件的异步 HTTP 客户端，连接本机桥接服务 | 本地实测 3.14.5 | Apache-2.0，见上游 [LICENSE.txt](https://github.com/aio-libs/aiohttp/blob/master/LICENSE.txt) |
-| [Python](https://www.python.org/) | 插件及配置脚本运行环境；使用 asyncio、json、pathlib、unittest 等标准库 | 实测 3.12；仓库代码要求 3.11+ | PSF 许可，见 [Python 许可证](https://docs.python.org/3/license.html) |
+| [Python](https://www.python.org/) | 插件及配置脚本运行环境；使用 asyncio、json、pathlib、unittest 等标准库 | 实测 3.12；目标环境要求 3.12+ | PSF 许可，见 [Python 许可证](https://docs.python.org/3/license.html) |
 | [Node.js](https://github.com/nodejs/node) / [npm CLI](https://github.com/npm/cli) | 安装与启动上游发布的 CLI；插件自身不使用 Node.js 调用模型 | 上游 CLI 声明 Node.js >=24.16；本机安装时使用 Node.js 24.22.1 | 各自及其捆绑组件遵循上游许可证，本仓库不分发运行时 |
 
-> agent-wechat 是公开源码的第三方项目，但本次未核实其整体获得何种开源许可。这里不会把“GitHub 上可见”当作“拥有明确的开源授权”。
+> 旧版的来源核验保留在下节。v4.13.0 的许可信息仅适用于该版本，请同时查阅发布包内的第三方声明。
 
 ## 2. 构建与实现时参考的项目
 
@@ -22,7 +22,7 @@
 
 ### agent-wechat 原生 API 契约
 
-参考上述固定提交中的：
+早期实现参考 1.1.0 的固定提交，0.11.0 另核对了 [v4.13.0 OpenAPI](https://github.com/thisnick/agent-wechat/blob/v4.13.0/interfaces/http/openapi.json)。
 
 - [`packages/shared/src/native-client.ts`](https://github.com/thisnick/agent-wechat/blob/12c3c335d1a180b12b035be8844ed6f896b0cc46/packages/shared/src/native-client.ts)：账户、事件、消息和发送接口。
 - [`packages/shared/src/native.generated.ts`](https://github.com/thisnick/agent-wechat/blob/12c3c335d1a180b12b035be8844ed6f896b0cc46/packages/shared/src/native.generated.ts)：消息字段、@元数据和发送回执结构。

@@ -1,12 +1,12 @@
 # Ubuntu 部署与运行
 
-本指南面向单机源码运行的 AstrBot，实测版本为 4.29.3 / Python 3.12。桥接固定运行在宿主机 `127.0.0.1:6174`。使用 AstrBot 官方 Docker 镜像时，请改看 [Docker 部署](DOCKER.md)。
+本指南面向单机源码运行的 AstrBot，目标版本为 4.30.5 / Python 3.12，旧版 Ubuntu 操作记录基于 4.29.3。桥接固定运行在宿主机 `127.0.0.1:6174`。使用 AstrBot 官方 Docker 镜像时，请改看 [Docker 部署](DOCKER.md)。
 
 ## 1. 准备 AstrBot 和模型
 
 先按 [AstrBot 官方项目](https://github.com/AstrBotDevs/AstrBot) 安装，确认 WebUI 可用，配置一个能实际回复的聊天模型。记录模型在 AstrBot 中的**完整提供商 ID**，例如 `你的提供商名称/qwen-flash`；不能只写模型名。
 
-本插件要求 `agent_runner.runner_type` 为 `local`，用 AstrBot 自己调用模型。模型凭据仍由 AstrBot 管理，不要写进本仓库。
+使用 AstrBot 原生运行时。4.30.5 应为 `agent.runtime=astrbot`，4.29.4 应为 `agent_runner.runner_type=local`。请先让 AstrBot 完成自身配置迁移。模型凭据仍由 AstrBot 管理，不要写进本仓库。
 
 ## 2. 下载本项目并安装桥接
 
@@ -19,16 +19,23 @@ npm --version
 ldd --version
 ```
 
-上游 CLI 1.1.0 要求 Node.js >=24.16；其 Linux GNU 发布物要求 glibc >=2.36。请先阅读 [来源与许可说明](../OPEN_SOURCE.md)，再从上游独立获取桥接。以下命令下载 npm 包，并由上游安装脚本下载、校验原生可执行文件：
+上游 CLI 4.13.0 要求 Node.js >=24.16；其 Linux GNU 发布物要求 glibc >=2.36。请先阅读 [来源与许可说明](../OPEN_SOURCE.md)，再从上游独立获取桥接。以下命令下载 npm 包，并由上游安装脚本下载、校验原生可执行文件：
 
 ```bash
-npm install --prefix "$PWD/.runtime" @agent-wechat/cli@1.1.0
+# 新目录使用项目级授权，只允许运行桥接的安装脚本
+mkdir -p .runtime
+if [ ! -e .runtime/package.json ]; then
+  printf '%s\n' '{"private":true,"allowScripts":{"@agent-wechat/cli":true}}' > .runtime/package.json
+fi
+npm install --prefix "$PWD/.runtime" --save-exact @agent-wechat/cli@4.13.0
 python3 scripts/setup_bridge.py
 bash scripts/wx --json daemon start
 bash scripts/wx --json daemon status
 ```
 
-这里的 1.1.0 是最初验证源码运行流程时的版本，只支持文字收发。图片、语音和文件功能需要 agent-wechat 1.3 及以上（实测 1.5.1，见 [Docker 部署](DOCKER.md)）；源码运行换用新版本时，请先对照上游发布说明核对安装步骤。
+已有部署先备份再更新依赖，不重复生成配置。若安装脚本下载超时，可从[同一版本发布页](https://github.com/thisnick/agent-wechat/releases/tag/v4.13.0)下载对应平台原生程序，核对发布摘要后，按上游说明设置 `AGENT_WECHAT_NATIVE_BINARY`。语音与视频处理需 FFmpeg。
+
+Windows 下 `setup_bridge.py` 只写服务配置，由桥接创建私有目录。启动时使用 `wx --server-config .runtime/server.toml serve`，随后在另一个终端使用 `wx --server http://127.0.0.1:6174 --token-file .runtime/private/api-token status`。已有目录权限不合规时应检查所有者和访问权限，避免放宽权限。
 
 `.runtime/` 被 Git 忽略。配置脚本以私有权限创建 `server.toml`、`client.toml` 和 `private/`，不会覆盖已有配置，也不会接管桌面微信资料。API 令牌由桥接启动时创建。
 
@@ -59,7 +66,7 @@ bash scripts/wx --account astrbot-test --json auth qr LOGIN_OPERATION_ID \
 
 ```bash
 bash scripts/wx --account astrbot-test --json auth attempts get LOGIN_OPERATION_ID
-bash scripts/wx --account astrbot-test --json account status
+bash scripts/wx --account astrbot-test --json accounts status
 ```
 
 登录操作应为 `succeeded`；账号应为 `authenticated: true`、`connection: online`。不要把二维码、令牌或整个 `.runtime` 目录上传到 GitHub。
@@ -95,7 +102,7 @@ python3 scripts/install_plugin.py \
 
 重新启动 AstrBot。插件首次加载时，给未绑定独立配置的目标群创建独立配置，清空该群额外的模型唤醒前缀并设置指定模型。如果目标群已匹配其他配置，插件会保留它；请在 AstrBot WebUI 中检查该配置的模型和唤醒设置。
 
-手动安装时，把根目录的 `main.py`、`panel.py`、`metadata.yaml`、`logo.png`、`requirements.txt`、`_conf_schema.json` 以及 `views/`、`.astrbot-plugin/` 两个目录放进 `data/plugins/astrbot_plugin_personal_wechat/`，再按 [示例](../examples/platform.example.json) 追加平台配置。`chat_provider_id` 是必填项。
+手动安装时，把根目录的 `main.py`、`panel.py`、`astrbot_compat.py`、`bridge_client.py`、`metadata.yaml`、`logo.png`、`requirements.txt`、`_conf_schema.json` 以及 `views/`、`.astrbot-plugin/` 两个目录放进 `data/plugins/astrbot_plugin_personal_wechat/`，再按 [示例](../examples/platform.example.json) 追加平台配置。`chat_provider_id` 是必填项。
 
 ## 6. 验证收发
 
@@ -111,7 +118,7 @@ python3 scripts/install_plugin.py \
 
 ```bash
 bash scripts/wx --json daemon start
-bash scripts/wx --account astrbot-test --json account status
+bash scripts/wx --account astrbot-test --json accounts status
 ```
 
 如登录已失效，再按扫码步骤重新登录；不要假设登录状态永久有效。本项目没有设置 systemd 或开机自启。
@@ -122,6 +129,6 @@ bash scripts/wx --account astrbot-test --json account status
 
 ## 升级插件
 
-备份现有插件目录，将 `main.py`、`panel.py`、`metadata.yaml`、`logo.png`、`requirements.txt`、`_conf_schema.json` 和 `views/`、`.astrbot-plugin/` 目录一并复制到插件目录，然后重启 AstrBot 并刷新管理页面。运行配置和密钥不放入插件源码。升级前请阅读 [更新日志](../CHANGELOG.md) 中的升级注意事项，例如 0.7.0 起默认回复所有好友的私聊。
+备份现有插件目录，将 `main.py`、`panel.py`、`astrbot_compat.py`、`bridge_client.py`、`metadata.yaml`、`logo.png`、`requirements.txt`、`_conf_schema.json` 和 `views/`、`.astrbot-plugin/` 目录一并复制到插件目录，然后重启 AstrBot 并刷新管理页面。运行配置和密钥不放入插件源码。升级前请阅读 [更新日志](../CHANGELOG.md) 中的升级注意事项，例如 0.7.0 起默认回复所有好友的私聊。
 
 群人格在「插件 → AstrBot for Personal WeChat → 配置 → 微信群人格」中按群名选择，见 [README](../README.md#按群选择人格)。

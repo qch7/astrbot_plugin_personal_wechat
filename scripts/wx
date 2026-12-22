@@ -2,6 +2,14 @@
 set -euo pipefail
 project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 bridge_root="${WECHAT_BRIDGE_RUNTIME:-$project_root/.runtime}"
+# A Python-created client.toml on Windows lacks the ACL required by wx.
+if [[ ! -f "$bridge_root/client.toml" && -f "$bridge_root/server.toml" ]]; then
+  flags=(--server-config "$bridge_root/server.toml")
+  if [[ -f "$bridge_root/private/api-token" ]]; then
+    flags+=(--server http://127.0.0.1:6174 --token-file "$bridge_root/private/api-token")
+  fi
+  exec node "$bridge_root/node_modules/@agent-wechat/cli/scripts/native-launcher.mjs" "${flags[@]}" "$@"
+fi
 exec node "$bridge_root/node_modules/@agent-wechat/cli/scripts/native-launcher.mjs" \
   --server-config "$bridge_root/server.toml" \
   --config "$bridge_root/client.toml" "$@"

@@ -13,7 +13,7 @@
     chats: "会话与通讯录",
     logs: "日志与事件",
   };
-  const TERMINAL = new Set(["succeeded", "failed", "cancelled", "expired"]);
+  const TERMINAL = new Set(["succeeded", "failed", "cancelled", "expired", "needs_login", "needs_review"]);
   const LOGIN_HINTS = {
     "-2007": "手机没有在有效期内确认，或在手机上拒绝了登录",
     login_poll_failed: "可能是用错了账号扫码，或在手机上点了取消；重新生成一个二维码再试",
@@ -450,7 +450,7 @@
     $("attempt-area").hidden = false;
     const steps = stepsFor(state.attemptStrategy, op);
     let index = steps.findIndex(([key]) => key === op.state);
-    const failed = op.state === "failed" || op.state === "cancelled" || op.state === "expired";
+    const failed = TERMINAL.has(op.state) && op.state !== "succeeded";
     if (index < 0) index = failed ? Math.max(0, state.lastStepIndex || 0) : 0;
     if (!failed) state.lastStepIndex = index;
     $("attempt-steps").replaceChildren(
@@ -485,7 +485,7 @@
     $("attempt-close").hidden = !TERMINAL.has(op.state);
 
     const box = $("qr-box");
-    const showQr = result.qrAvailable || state.attemptStrategy === "qr";
+    const showQr = !TERMINAL.has(op.state) && (result.qrAvailable || state.attemptStrategy === "qr");
     if (!showQr) {
       box.className = "qr-box";
       box.replaceChildren(
@@ -503,9 +503,9 @@
   async function loadQr() {
     const op = state.attempt;
     const generation = op && op.result ? op.result.qrGeneration : null;
-    if (!op || !op.result || !op.result.qrAvailable || generation === state.qrGeneration) return;
+    if (!op || TERMINAL.has(op.state) || !op.result?.qrAvailable || generation === state.qrGeneration) return;
     const res = await api("GET", "login/qr", { id: op.id, generation: generation ?? "" });
-    if (res.available) {
+    if (res.available && state.attempt?.id === op.id && !TERMINAL.has(state.attempt.state)) {
       state.qrGeneration = generation;
       $("qr-box").className = "qr-box";
       $("qr-box").replaceChildren(h("img", { src: res.dataUrl, alt: "微信登录二维码" }));
@@ -528,7 +528,7 @@
         if (next.state === "succeeded") {
           toast("微信登录成功");
           refreshOverview();
-        } else if (next.state === "failed") {
+        } else if (TERMINAL.has(next.state)) {
           toast("这次登录没有成功，详情见登录管理", true);
         }
       }
@@ -606,11 +606,11 @@
                   : h("span", { class: "muted", text: "—" }),
               ),
               h("td", {}, t.unread ? h("span", { class: "badge warn", text: t.unread }) : h("span", { class: "muted", text: "0" })),
-              h("td", {}, t.permitted ? h("span", { class: "yes", text: "✓ 会回复" }) : h("span", { class: "no", text: "不回复" })),
+              h("td", {}, t.permitted ? h("span", { class: "yes", text: "✓ 会回复" }) : h("span", { class: "no", text: t.permitted === null ? "发送前核验好友" : "不回复" })),
               h(
                 "td",
                 {},
-                t.permitted
+                t.permitted !== false
                   ? h("button", { class: "btn small", text: "发测试消息", onclick: () => sendTest(t) })
                   : null,
               ),
@@ -777,6 +777,37 @@
 
   // ---------- wiring ----------
 
+  async function finishAccountAction(action) {
+    const platform = state.platform;
+    const request = action === "logout"
+      ? api("POST", "logout", { platform, confirm: "退出登录" })
+      : api("POST", "connection", { platform, action });
+    let { operation } = await request;
+    const done = { connect: "已重新连接", disconnect: "已断开连接", logout: "已退出登录" };
+    const deadline = Date.now() + 30000;
+    try {
+      while (operation && ["queued", "running", "starting"].includes(operation.state)) {
+        if (!operation.id || Date.now() >= deadline) {
+          throw new Error("操作尚未确认，请稍后查看账号状态");
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (platform !== state.platform) return;
+        operation = await api("GET", "login/attempt", { platform, id: operation.id });
+      }
+      if (platform !== state.platform) return;
+      if (operation && operation.state !== "succeeded") {
+        throw new Error("操作未完成：" + (operation.result?.code || operation.state || "未知状态"));
+      }
+      const { account } = await api("GET", "overview", { platform });
+      if (platform !== state.platform) return;
+      const confirmed = action === "logout" ? account.authenticated === false
+        : account.connection === (action === "connect" ? "online" : "disconnected");
+      toast(confirmed ? done[action] : "请求已提交，请稍后查看账号状态");
+    } finally {
+      if (platform === state.platform) await refreshOverview();
+    }
+  }
+
   function bind() {
     document.addEventListener("click", (event) => {
       const nav = event.target.closest("[data-page]");
@@ -818,11 +849,7 @@
       if (state.overview) renderLoginCurrent(state.overview, accountStatus(state.overview));
     });
     $("conn-connect").addEventListener("click", (event) =>
-      run(event.currentTarget, async () => {
-        await api("POST", "connection", { action: "connect" });
-        toast("已请求重新连接");
-        setTimeout(refreshOverview, 1500);
-      }),
+      run(event.currentTarget, () => finishAccountAction("connect")),
     );
     $("conn-disconnect").addEventListener("click", async (event) => {
       const button = event.currentTarget;
@@ -833,11 +860,7 @@
         danger: true,
       });
       if (!yes) return;
-      await run(button, async () => {
-        await api("POST", "connection", { action: "disconnect" });
-        toast("已断开连接");
-        setTimeout(refreshOverview, 1000);
-      });
+      await run(button, () => finishAccountAction("disconnect"));
     });
     $("conn-logout").addEventListener("click", async (event) => {
       const button = event.currentTarget;
@@ -853,11 +876,7 @@
         toast("输入不一致，已取消", true);
         return;
       }
-      await run(button, async () => {
-        await api("POST", "logout", { confirm: "退出登录" });
-        toast("已退出登录");
-        setTimeout(refreshOverview, 1000);
-      });
+      await run(button, () => finishAccountAction("logout"));
     });
 
     document.querySelectorAll("#chat-tabs .chip").forEach((chip) => {

@@ -27,7 +27,7 @@
 **主动消息与定时提醒**
 
 - 可开放主动发送：AstrBot 定时任务、其他插件和 `send_message_to_user` 工具都能发到白名单群或私聊。
-- 在群里 @ 机器人说「每天早上 8 点提醒我……」即可创建提醒，到点会 @ 创建者。
+- 在群里 @ 机器人说「每天早上 8 点提醒我……」即可创建提醒，开启 `mention_sender` 后会尝试 @ 创建者。若一次性任务已被清理或无法核对创建者，仍可发送正文。
 
 **WebUI 管理面板**
 
@@ -55,13 +55,15 @@ flowchart LR
 
 | 组件 | 要求与实测情况 |
 | --- | --- |
-| AstrBot | 实测 4.29.3（源码运行）和 4.29.4（官方 Docker 镜像，ARM64）；管理面板需要 4.28 及以上的插件页面功能 |
-| agent-wechat | 文字收发在 1.1.0 和 1.5.1 上验证；图片、语音、文件功能需要 1.3 及以上，实测 1.5.1 |
-| Python | 3.11 及以上，实测 3.12 |
+| AstrBot | 已做 4.29.4 与 4.30.5 的安装、加载和配置回归。原有 ARM64 实测组合为 4.29.4 + 1.5.1 |
+| agent-wechat | 已用 1.5.1 和 4.13.0 官方程序验证离线 API。4.13.0 的扫码登录和真实收发尚待验证 |
+| Python | 3.12 及以上，回归环境为 Windows x64 / Python 3.12.7 |
 | 聊天模型 | 任何能在 AstrBot 里正常工作的提供商；要让模型看图，需要支持图片输入的模型 |
 | 语音转文字 | 在对应的 AstrBot 配置里开启，实测硅基流动 `FunAudioLLM/SenseVoiceSmall`（OpenAI Whisper API 类型） |
 
-其他版本、操作系统或账号状态需要自行验证。
+从 0.10.0 更新时，请同时复制新增模块 `astrbot_compat.py`、`bridge_client.py` 和面板资源。建议先升级插件，再分别升级框架和桥接。参见[升级与回退计划](docs/UPGRADE-PLAN.md)及[变更说明](CHANGELOG.md)。
+
+4.13.0 额外检查好友关系。关系未知、非好友、已屏蔽、企业或服务账号不会自动获准。4.30.5 中显式绑定配置的群由管理员管理，插件跳过该群的自动配置。
 
 ## 开始使用
 
@@ -102,6 +104,8 @@ flowchart LR
 
 ```text
 main.py                       插件入口与平台适配器
+astrbot_compat.py             运行时配置、绑定与人格兼容
+bridge_client.py              本机 HTTP 请求、错误解析与游标恢复
 panel.py                      管理面板后端路由
 views/panel/                  管理面板页面（原生 HTML/CSS/JS）
 .astrbot-plugin/i18n/         面板标题等界面文字
@@ -121,13 +125,14 @@ OPEN_SOURCE.md                依赖、参考项目与许可证说明
 
 ## 开发与测试
 
-测试需要已安装的 AstrBot 及其依赖，使用模拟消息和请求，不登录微信、不发真实消息、不调用收费模型。
+测试需要已安装的 AstrBot 及其依赖。默认模拟消息和请求。设置环境变量 `WX_TEST_BINARY` 为官方原生 `wx` 可执行文件的绝对路径后，额外启动临时回环服务并创建未登录的测试账号槽，验证真实 HTTP 接口。两种方式均不登录微信、不发送真实消息、不调用模型。AstrBot 导入时会在工作目录创建数据，请在临时目录运行。
 
 ```bash
 # ASTRBOT_CORE 指向包含 astrbot/ 的源码目录
 export ASTRBOT_CORE=/absolute/path/to/AstrBot
 export ASTRBOT_PYTHON=/absolute/path/to/venv/bin/python
-PYTHONPATH="$ASTRBOT_CORE:$PWD" "$ASTRBOT_PYTHON" -m unittest discover -s tests -v
+plugin="$PWD"
+(cd "$(mktemp -d)" && PYTHONPATH="$ASTRBOT_CORE:$plugin" "$ASTRBOT_PYTHON" -m unittest discover -s "$plugin/tests" -v)
 
 ruff check .
 ruff format --check .
@@ -149,4 +154,4 @@ docker run --rm --network none --read-only --tmpfs /tmp -w /tmp \
 
 代码采用 **AGPL-3.0-or-later**，见 [LICENSE](LICENSE)。依赖与参考项目（AstrBot、agent-wechat、aiohttp 等）的用途、版本和许可证核验范围见 [OPEN_SOURCE.md](OPEN_SOURCE.md)。
 
-**本仓库的许可证不覆盖第三方桥接程序。** agent-wechat 未提供可确认的仓库级许可证，本仓库只提供安装指引和链接，不重新分发它。
+**本仓库的许可证不覆盖第三方桥接程序。** agent-wechat v4.13.0 标注 MIT，具体条款见[上游许可](https://github.com/thisnick/agent-wechat/blob/v4.13.0/LICENSE)。本仓库只提供安装指引和链接。

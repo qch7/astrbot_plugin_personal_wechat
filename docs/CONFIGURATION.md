@@ -44,6 +44,8 @@
 | `friend_whitelist` | `false` | `false` 时回复所有好友；`true` 时只回复 `allowed_friends` |
 | `allowed_friends` | `[]` | 允许私聊的微信 ID。`friend_whitelist: true` 且列表为空即关闭私聊 |
 
+agent-wechat 4.13.0 还要求 `kind=direct`、账号和对端 ID 一致、`relation=friend` 且未屏蔽。明确的业务、系统和企业身份不会通过。通过结果缓存 5 分钟，未通过结果缓存 30 秒，收到联系人更新会清除相应缓存。关系暂缺时跳过该条消息。1.5.1 保留原单聊与白名单判断。
+
 私聊路由到插件建立的「微信 · 私聊」配置（`<平台 ID>:FriendMessage:*`），新建时关闭它从原配置继承的 ID 白名单。需要语音转文字时在这个配置里开启。也可以在 AstrBot 的会话路由里把个别好友指向别的配置。
 
 ### 图片、语音与文件
@@ -64,7 +66,7 @@
 | `proactive_messages` | `false` | 允许任何主动发送（定时任务、插件、`send_message_to_user`）到白名单群和私聊，不限次数。开启后 AstrBot 会把 `send_message_to_user` 提供给模型 |
 | `proactive_window_seconds` | `120` | 未开启 `proactive_messages` 时，只在该会话最近一次 @ 或私聊后的这段时间内放行主动发送，例如表情包插件的补发 |
 
-定时提醒需要在对应的 AstrBot 配置里开启 `provider_settings.proactive_capability.add_cron_tools`。群成员创建的提醒，发出的第一段文字会 @ 创建者。AstrBot 只投递经 `send_message_to_user` 发出的定时任务内容；模型若只写了最终回复，插件会把这条回复补发出去。
+定时提醒需要在对应的 AstrBot 配置里开启 `provider_settings.proactive_capability.add_cron_tools`。开启 `mention_sender` 且能确认任务创建者和群成员身份时，第一段文字尝试 @ 创建者。4.30.5 的一次性任务可能在执行前已从调度表清理，此时只发正文。AstrBot 只投递经 `send_message_to_user` 发出的定时任务内容；若任务正常结束且尚未尝试向该会话投递，插件会补发最终正文。发送结果不明或只有 `Task complete` 时不补发。
 
 ## 插件配置
 

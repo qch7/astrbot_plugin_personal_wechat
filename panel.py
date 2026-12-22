@@ -27,8 +27,13 @@ try:  # Real requests inside AstrBot; tests patch this module attribute.
 except ImportError:  # pragma: no cover - older AstrBot without plugin views
     request = None
 
+if __package__:
+    from . import bridge_client as client_api
+else:
+    import bridge_client as client_api
+
 PLUGIN_NAME = "astrbot_plugin_personal_wechat"
-LOCAL_BRIDGE = "http://127.0.0.1:6174"
+LOCAL_BRIDGE = client_api.LOCAL_BRIDGE
 ROUTE_PREFIX = f"/{PLUGIN_NAME}/panel"
 LOG_CAPACITY = 500
 SEND_TEST_MAX_CHARS = 500
@@ -50,6 +55,7 @@ BRIDGE_ERRORS = {
     "not_found": "桥接里找不到该对象",
     "unauthorized": "桥接拒绝了令牌",
     "forbidden": "令牌没有这个权限",
+    "event_cursor_expired": "桥接事件游标已过期，部分历史事件已清理",
     "conflict": "桥接正在处理其他操作",
 }
 
@@ -228,11 +234,14 @@ def plugin_version():
 def operation_summary(operation):
     operation = operation if isinstance(operation, dict) else {}
     result = operation.get("result")
+    fields = ("code", "serviceCode", "expiresAt", "qrAvailable", "qrGeneration")
     return {
         "id": operation.get("id"),
         "kind": operation.get("kind"),
         "state": operation.get("state"),
-        "result": result if isinstance(result, dict) else {},
+        "result": {k: result[k] for k in fields if k in result}
+        if isinstance(result, dict)
+        else {},
         "createdAt": operation.get("createdAt"),
         "updatedAt": operation.get("updatedAt"),
     }
@@ -249,10 +258,11 @@ def event_summary(event):
         "message.committed": ("direction", "origin", "threadId"),
         "contacts.sync": ("state", "complete"),
     }.get(kind)
-    if keys:
-        parts = [f"{key}={data[key]}" for key in keys if data.get(key) is not None]
-    else:
-        parts = [f"{key}={value}" for key, value in list(data.items())[:4]]
+    allowed = keys or ("state", "kind", "code")
+    data = {
+        key: data[key] for key in allowed if isinstance(data.get(key), (str, int, bool))
+    }
+    parts = [f"{key}={value}" for key, value in data.items()]
     return {
         "cursor": event.get("cursor"),
         "kind": kind,
@@ -280,6 +290,7 @@ class WeChatPanel:
     def __init__(self, plugin, logs):
         self.plugin = plugin
         self.logs = logs
+        self.modern_platforms = {}
         self.avatar_cache = {}
         self.name_cache = {}
 
@@ -375,31 +386,27 @@ class WeChatPanel:
             token = Path(platform["token_file"]).read_text().strip()
         except (KeyError, OSError) as exc:
             raise PanelError("读不到桥接令牌文件") from exc
-        url = LOCAL_BRIDGE
-        if account:
-            url += "/v1/accounts/" + quote(str(platform.get("account_id", "")), safe="")
-        url += path
+        prefix = (
+            client_api.account_prefix(platform.get("account_id", "")) if account else ""
+        )
         async with aiohttp.ClientSession(
             headers={"Authorization": f"Bearer {token}"},
             timeout=aiohttp.ClientTimeout(total=15),
             trust_env=False,
         ) as client:
-            async with client.request(
-                method, url, allow_redirects=False, **kw
-            ) as response:
-                payload = await response.read()
-                content_type = response.headers.get("content-type", "")
-                if response.status >= 400:
-                    code = message = None
-                    try:
-                        error = json.loads(payload).get("error") or {}
-                        code, message = error.get("code"), error.get("message")
-                    except (ValueError, AttributeError):
-                        pass
-                    raise BridgeError(response.status, code, message)
-                if raw:
-                    return payload, content_type
-                return json.loads(payload) if payload else {}
+            try:
+                return await client_api.request_local(
+                    client, method, prefix + path, raw=raw, **kw
+                )
+            except client_api.BridgeHTTPError as exc:
+                raise BridgeError(exc.status, exc.code) from exc
+
+    def modern(self, platform):
+        pid = platform.get("id")
+        adapter = runtime(pid).adapter
+        if getattr(adapter, "version_checked_at", None) is not None:
+            return adapter.modern
+        return self.modern_platforms.get(pid, False)
 
     # ----- dashboard ----------------------------------------------------
 
@@ -414,6 +421,10 @@ class WeChatPanel:
             bridge_status = await self.bridge(
                 platform, "GET", "/v1/status", account=False
             )
+            try:
+                self.modern_platforms[pid] = client_api.modern_bridge(bridge_status)
+            except RuntimeError:
+                error = "桥接版本未知或 API 不兼容"
         except (PanelError, aiohttp.ClientError, TimeoutError, OSError) as exc:
             error = str(exc) if isinstance(exc, PanelError) else type(exc).__name__
         own = (account or {}).get("ownUsername")
@@ -555,21 +566,21 @@ class WeChatPanel:
         )
         return operation_summary(operation)
 
-    @staticmethod
-    def operation_path(operation_id):
+    def operation_path(self, platform, operation_id):
         operation_id = str(operation_id or "").strip()
         if not operation_id or len(operation_id) > 128:
             raise PanelError("缺少登录操作编号")
-        return "/operations/" + quote(operation_id, safe="")
+        prefix = "/account-operations/" if self.modern(platform) else "/operations/"
+        return prefix + quote(operation_id, safe="")
 
     async def login_attempt(self):
         platform = self.platform()
-        path = self.operation_path(self.query("id"))
+        path = self.operation_path(platform, self.query("id"))
         return operation_summary(await self.bridge(platform, "GET", path))
 
     async def login_qr(self):
         platform = self.platform()
-        path = self.operation_path(self.query("id")) + "/qr"
+        path = self.operation_path(platform, self.query("id")) + "/qr"
         generation = str(self.query("generation", "")).strip()
         if generation.isdigit():
             path += "?" + urlencode({"generation": generation})
@@ -594,7 +605,7 @@ class WeChatPanel:
     async def login_cancel(self):
         body = await self.body()
         platform = self.platform(body.get("platform") or None)
-        path = self.operation_path(body.get("id"))
+        path = self.operation_path(platform, body.get("id"))
         await self.bridge(platform, "DELETE", path)
         logger.info("WeChat panel: login cancelled by %s", self.username())
         return {"cancelled": True}
@@ -609,7 +620,11 @@ class WeChatPanel:
         logger.info(
             "WeChat panel: %s %s by %s", action, platform.get("id"), self.username()
         )
-        return {"account": account if isinstance(account, dict) else {}}
+        return {
+            "operation": operation_summary(account)
+            if action == "connect" and account.get("state")
+            else None
+        }
 
     async def logout(self):
         body = await self.body()
@@ -624,9 +639,11 @@ class WeChatPanel:
             json={},
         )
         logger.warning(
-            "WeChat panel: %s signed out by %s", platform.get("id"), self.username()
+            "WeChat panel: %s sign-out requested by %s",
+            platform.get("id"),
+            self.username(),
         )
-        return {"result": result if isinstance(result, dict) else {}}
+        return {"operation": operation_summary(result) if result.get("state") else None}
 
     # ----- events and logs ----------------------------------------------
 
@@ -649,6 +666,20 @@ class WeChatPanel:
         show_all = str(self.query("all", "0")) in ("1", "true")
         cursor = self.current_cursor(platform)
         after = max(0, cursor - EVENT_WINDOW) if cursor is not None else 0
+        if self.modern(platform):
+            page = await self.bridge(
+                platform, "GET", f"/events?newest=true&limit={EVENT_WINDOW}"
+            )
+            items = page.get("items") or []
+        else:
+            items = await self.legacy_events(platform, after)
+        summaries = [event_summary(item) for item in items[-EVENT_WINDOW:]]
+        if not show_all:
+            summaries = [item for item in summaries if is_important(item)]
+        summaries.reverse()
+        return {"items": summaries, "cursor": cursor, "all": show_all}
+
+    async def legacy_events(self, platform, after):
         items = []
         for _ in range(3):  # at most 600 events: the window plus a little lag
             page = await self.bridge(
@@ -661,11 +692,7 @@ class WeChatPanel:
             if not page.get("nextCursor") or len(batch) < EVENT_WINDOW:
                 break
             after = page["nextCursor"]
-        summaries = [event_summary(item) for item in items[-EVENT_WINDOW:]]
-        if not show_all:
-            summaries = [item for item in summaries if is_important(item)]
-        summaries.reverse()
-        return {"items": summaries, "cursor": cursor, "all": show_all}
+        return items
 
     async def plugin_logs(self):
         try:
@@ -684,8 +711,22 @@ class WeChatPanel:
             return thread_id in set(platform.get("allowed_groups") or [])
         if kind != "direct":
             return False
-        if platform.get("friend_whitelist"):
-            return thread_id in set(platform.get("allowed_friends") or [])
+        if platform.get("friend_whitelist") and thread_id not in set(
+            platform.get("allowed_friends") or []
+        ):
+            return False
+        if self.modern(platform):
+            adapter = runtime(platform.get("id")).adapter
+            if (
+                not client_api.private_peer(thread)
+                or not adapter
+                or not adapter.friend_permitted(thread_id)
+            ):
+                return False
+            cached = adapter.thread_kinds.get(thread_id)
+            if not cached or cached[1] <= time.monotonic():
+                return None
+            return adapter.is_private_thread(thread_id)
         return True
 
     async def threads(self):

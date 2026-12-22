@@ -125,6 +125,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         }
         self.adapter.request = AsyncMock(
             side_effect=[
+                {"version": {"version": "1.5.1"}},
                 {
                     "authenticated": True,
                     "ownUsername": "wxid_bot",
@@ -303,6 +304,7 @@ class ContextMessageTests(unittest.IsolatedAsyncioTestCase):
         }
         self.adapter.request = AsyncMock(
             side_effect=[
+                {"version": {"version": "1.5.1"}},
                 {
                     "authenticated": True,
                     "ownUsername": "wxid_bot",
@@ -864,7 +866,7 @@ class IncomingMediaTests(unittest.IsolatedAsyncioTestCase):
             async def __aexit__(self, *exc):
                 return False
 
-        self.adapter.http = SimpleNamespace(get=lambda url: Response())
+        self.adapter.http = SimpleNamespace(get=lambda url, **kwargs: Response())
         data = await self.adapter.request_bytes("/media/a/content", 1 << 20)
         self.assertEqual(data, b"".join(chunks))
         with self.assertRaises(ValueError):
@@ -1186,7 +1188,7 @@ class IncomingMediaTests(unittest.IsolatedAsyncioTestCase):
         component = event.message_obj.message[1]
         self.assertIsInstance(component, File)
         self.assertEqual(component.name, "报告.pdf")
-        self.assertEqual(await component.get_file(), str(path.resolve()))
+        self.assertTrue(path.samefile(await component.get_file()))
         self.assertEqual(event.message_str, "[文件：报告.pdf]")
         self.adapter.download_media = AsyncMock(return_value=None)
         message = self.adapter.convert(private, "live")
@@ -1848,6 +1850,7 @@ class PrivateChatTests(unittest.IsolatedAsyncioTestCase):
 
         self.adapter.request = AsyncMock(
             side_effect=[
+                {"version": {"version": "1.5.1"}},
                 {"authenticated": True, "ownUsername": "wxid_bot"},
                 {
                     "items": [

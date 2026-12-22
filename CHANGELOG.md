@@ -2,6 +2,14 @@
 
 配置项的完整说明见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。
 
+## 0.11.0 · 兼容性更新（未发布）
+
+- 支持 AstrBot 4.30.5 的原生运行时、会话覆盖和定时任务唤醒事件，保留 4.29.4 的处理方式。跳过显式绑定的群。任务创建者无法确认时不自动 @。
+- 适配 agent-wechat 4.13.0 的好友关系、账号操作和媒体任务。游标过期后恢复近期事件，发送超时只查单，结果不明时不重发。旧桥接 1.5.1 保留原接口。
+- 管理面板显示待核验好友，重新连接和退出登录会检查操作结果。事件详情只展示选定字段。
+- 更新前备份插件与运行数据，升级时一并复制 `astrbot_compat.py`、`bridge_client.py` 和 `views/`。目标环境使用 Python ≥3.12。Windows 新目录由桥接自行创建。
+- [升级计划及验证范围](docs/UPGRADE-PLAN.md)
+
 ## 0.10.0 · 2026-12-02
 
 - 插件改名为 `astrbot_plugin_personal_wechat`（原 `astrbot_plugin_native_wechat`），GitHub 仓库同步改名为 `qch7/astrbot_plugin_personal_wechat`；旧仓库地址由 GitHub 自动跳转。功能没有变化。

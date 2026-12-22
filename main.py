@@ -14,7 +14,7 @@ import mimetypes
 import re
 import tempfile
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -35,6 +35,13 @@ from astrbot.api.platform import (
 from astrbot.api.star import Star, register
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.session_lock import session_lock_manager
+
+if __package__:
+    from . import astrbot_compat as compat
+    from . import bridge_client as bridge
+else:
+    import astrbot_compat as compat
+    import bridge_client as bridge
 
 try:  # Loaded as a package inside AstrBot; tests import main as a module.
     from .panel import (
@@ -59,7 +66,8 @@ except ImportError:
         unregister_adapter,
     )
 
-LOCAL_BRIDGE = "http://127.0.0.1:6174"
+LOCAL_BRIDGE = bridge.LOCAL_BRIDGE
+BridgeHTTPError = bridge.BridgeHTTPError
 MEMBER_NAME_TTL = 3600
 MEMBER_REFRESH_INTERVAL = 600
 
@@ -67,6 +75,7 @@ MEMBER_REFRESH_INTERVAL = 600
 MEDIA_SUCCESS_STATES = {"accepted", "completed", "succeeded"}
 MEDIA_TERMINAL_STATES = MEDIA_SUCCESS_STATES | {
     "available",
+    "unsupported",
     "failed",
     "partial",
     "cancelled",
@@ -109,13 +118,41 @@ DEFAULT_STYLE_HINT = (
 DEFAULT_PRIVATE_STYLE_HINT = "你正在微信私聊里回复。" + STYLE_HINT_BODY
 
 
-class BridgeHTTPError(RuntimeError):
-    def __init__(self, status):
-        super().__init__(f"WeChat bridge HTTP {status}")
-        self.status = status
-
-
 CRON_DELIVERED_EXTRA = "native_wechat_cron_delivered"
+CRON_ATTEMPT_EXTRA = "native_wechat_cron_attempted"
+
+
+def wakeup_session(event):
+    if (
+        getattr(event, "event_kind", None) == "agent_wakeup"
+        and getattr(event, "source", None) == "cron"
+        and event.get_platform_name() == "native_wechat"
+    ):
+        return event.unified_msg_origin
+    return None
+
+
+async def cron_creator(event):
+    """Fetch a live task only. A one-shot job can be gone before its turn runs."""
+    if not wakeup_session(event):
+        return (event.get_extra("cron_payload") or {}).get("sender_id")
+    job_id = getattr(event, "source_id", None)
+    if not job_id:
+        return None
+    try:
+        job = await event.context_obj.cron_manager.db.get_cron_job(job_id)
+        payload = job.payload if job else None
+        if (
+            payload
+            and payload.get("session") == event.unified_msg_origin
+            and payload.get("origin", "tool") == "tool"
+        ):
+            return payload.get("sender_id")
+    except Exception as exc:
+        logger.warning("WeChat reminder creator unavailable (%s)", type(exc).__name__)
+    return None
+
+
 # Status remarks models append to scheduled results, e.g. "（任务完成，提醒已送达。）".
 CRON_STATUS_NOTE = re.compile(
     r"[（(][^（）()]*(?:任务完成|已送达|已发送|已提醒|提醒已|已完成)[^（）()]*[）)]"
@@ -124,7 +161,10 @@ CRON_STATUS_NOTE = re.compile(
 
 def cron_result_text(text):
     """The part of a scheduled task's final answer meant for the group."""
-    return CRON_STATUS_NOTE.sub("", text or "").strip()
+    text = CRON_STATUS_NOTE.sub("", text or "").strip()
+    if re.fullmatch(r"task complete[.!。！]?", text, flags=re.I):
+        return ""
+    return text
 
 
 def is_self_mention(native):
@@ -286,7 +326,7 @@ class NativeWeChatAdapter(Platform):
         self.base = config["server_url"].rstrip("/")
         if self.base != LOCAL_BRIDGE:
             raise ValueError("This adapter is restricted to the local bridge")
-        self.prefix = "/v1/accounts/" + quote(self.account_id, safe="")
+        self.prefix = bridge.account_prefix(self.account_id)
         self.state_file = Path(config["state_file"])
         # Unmentioned text is only forwarded as group-chat context; replies stay
         # limited to explicit mentions (see reply()).
@@ -342,6 +382,9 @@ class NativeWeChatAdapter(Platform):
         self.recent_attachments = {}
         self.attachments_by_server_id = {}
         self.tasks = set()
+        self.media_slots = asyncio.Semaphore(4)
+        self.modern = False
+        self.version_checked_at = None
         self.member_names = {}
         self.member_refreshed = {}
         self.http = None
@@ -354,7 +397,7 @@ class NativeWeChatAdapter(Platform):
             state = json.loads(self.state_file.read_text())
             if state.get("account_id") != self.account_id:
                 raise ValueError("State belongs to another account")
-            self.cursor = str(state["cursor"])
+            self.cursor = str(bridge.cursor_number(state["cursor"]))
             self.seen = state.get("seen", [])[-2048:]
 
     def meta(self):
@@ -368,12 +411,53 @@ class NativeWeChatAdapter(Platform):
         )
 
     async def request(self, method, path, **kwargs):
-        async with self.http.request(
-            method, self.base + self.prefix + path, **kwargs
-        ) as response:
-            if response.status >= 400:
-                raise BridgeHTTPError(response.status)
-            return await response.json()
+        target = path if path == "/v1/status" else self.prefix + path
+        return await bridge.request_local(self.http, method, target, **kwargs)
+
+    async def check_version(self):
+        now = time.monotonic()
+        if self.version_checked_at is not None and now - self.version_checked_at < 60:
+            return
+        status = await self.request("GET", "/v1/status")
+        modern = bridge.modern_bridge(status)
+        if modern != self.modern:
+            self.thread_kinds.clear()
+            self.contact_names.clear()
+        self.modern = modern
+        self.version_checked_at = now
+
+    def checkpoint(self, cursor):
+        cursor = str(bridge.cursor_number(cursor))
+        if int(cursor) < int(self.cursor):
+            raise RuntimeError("WeChat cursor moved backwards, check the account data")
+        state = {"account_id": self.account_id, "cursor": cursor, "seen": self.seen}
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.state_file.with_suffix(".tmp")
+        temporary.write_text(json.dumps(state))
+        temporary.chmod(0o600)
+        temporary.replace(self.state_file)
+        self.cursor = cursor
+
+    async def event_page(self):
+        if self.cursor != "0" or not self.modern:
+            try:
+                return await self.request(
+                    "GET", f"/events?after={self.cursor}&limit={bridge.PAGE_SIZE}"
+                )
+            except BridgeHTTPError as exc:
+                if not self.modern or exc.code != "event_cursor_expired":
+                    raise
+                logger.warning(
+                    "Native WeChat event cursor expired, older events may be missing"
+                )
+                note_error(
+                    self.config["id"], "事件游标已过期，正在恢复，部分历史消息可能缺失"
+                )
+        cutoff = max(self.started, datetime.now(UTC) - timedelta(seconds=300))
+        page = await bridge.recent_page(self.request, self.cursor, cutoff)
+        if not page["items"] and page.get("nextCursor") is not None:
+            self.checkpoint(page["nextCursor"])
+        return page
 
     def friend_permitted(self, thread):
         """Whether the friend policy admits a private thread ID (kind unchecked)."""
@@ -406,16 +490,36 @@ class NativeWeChatAdapter(Platform):
             return True
         if not self.friend_permitted(thread):
             return False
+        if self.http and not self.http.closed:
+            await self.check_version()
         cached = self.thread_kinds.get(thread)
         if not cached or cached[1] <= time.monotonic():
             try:
                 info = await self.request("GET", "/threads/" + quote(thread, safe=""))
                 kind = info.get("kind") if info.get("id") == thread else None
+                if self.modern and kind == "direct":
+                    kind = None
+                    if (
+                        bridge.private_peer(info)
+                        and info.get("accountId") == self.account_id
+                        and info.get("peerId") == thread
+                    ):
+                        contact = await self.request(
+                            "GET", "/contacts/" + quote(thread, safe="")
+                        )
+                        if (
+                            (contact.get("username") or contact.get("id")) == thread
+                            and contact.get("relation") == "friend"
+                            and not contact.get("blocked")
+                            and bridge.private_peer({**contact, "kind": "direct"})
+                        ):
+                            kind = "direct"
             except BridgeHTTPError as exc:
                 if exc.status != 404:
                     raise
                 kind = None
-            self.thread_kinds[thread] = (kind, time.monotonic() + THREAD_KIND_TTL)
+            ttl = (300 if kind == "direct" else 30) if self.modern else THREAD_KIND_TTL
+            self.thread_kinds[thread] = (kind, time.monotonic() + ttl)
         return self.is_private_thread(thread)
 
     def is_directed(self, source):
@@ -430,6 +534,8 @@ class NativeWeChatAdapter(Platform):
 
     def is_mentioned(self, native):
         """Explicit WeChat mention metadata, or a typed @<bot nickname> when enabled."""
+        if ((native or {}).get("mentions") or {}).get("all") is True:
+            return False
         if is_self_mention(native):
             return True
         if not self.text_mentions or not self.own_id:
@@ -545,11 +651,20 @@ class NativeWeChatAdapter(Platform):
         try:
             while True:
                 try:
+                    await self.check_version()
                     account = await self.request("GET", "")
                     if not account.get("authenticated") or not account.get(
                         "ownUsername"
                     ):
                         raise RuntimeError("WeChat account is not authenticated")
+                    if account.get("id", self.account_id) != self.account_id:
+                        raise RuntimeError(
+                            "WeChat account ID mismatch, use its canonical ID"
+                        )
+                    if self.own_id and self.own_id != account["ownUsername"]:
+                        raise RuntimeError(
+                            "WeChat account changed, check bindings and restart the adapter"
+                        )
                     self.own_id = account["ownUsername"]
                     self.health_file.parent.mkdir(parents=True, exist_ok=True)
                     self.health_file.write_text(
@@ -562,23 +677,30 @@ class NativeWeChatAdapter(Platform):
                         )
                     )
                     self.health_file.chmod(0o600)
-                    page = await self.request(
-                        "GET", f"/events?after={self.cursor}&limit=100"
-                    )
+                    page = await self.event_page()
                     note_poll(platform_id)
                     for event in page["items"]:
                         message = None
-                        data = event.get("data", {})
+                        if bridge.cursor_number(event["cursor"]) <= int(self.cursor):
+                            continue
+                        data = event.get("data") or {}
+                        if not isinstance(data, dict):
+                            data = {}
                         thread = data.get("threadId")
-                        if event["kind"] == "message.committed" and (
-                            thread in self.allowed_groups
-                            or (
-                                # Only fresh incoming private messages cost a
-                                # chat-kind lookup.
-                                data.get("origin") == "live"
-                                and data.get("direction") != "outgoing"
-                                and await self.thread_allowed(thread)
-                            )
+                        if event["kind"] == "contact.updated":
+                            contact = data.get("contactId")
+                            if isinstance(contact, str):
+                                self.thread_kinds.pop(contact, None)
+                                self.contact_names.pop(contact, None)
+                            else:
+                                self.thread_kinds.clear()
+                                self.contact_names.clear()
+                        if (
+                            event["kind"] == "message.committed"
+                            and data.get("origin") == "live"
+                            and data.get("direction") != "outgoing"
+                            and isinstance(data.get("messageId"), str)
+                            and await self.thread_allowed(thread)
                         ):
                             native = await self.request(
                                 "GET", "/messages/" + quote(data["messageId"], safe="")
@@ -605,20 +727,10 @@ class NativeWeChatAdapter(Platform):
                                     require_mention=not self.context_messages,
                                 )
                                 if message:
-                                    self.seen = (self.seen + [native["id"]])[-2048:]
                                     await self.describe_people(message, native)
-                        self.cursor = event["cursor"]
-                        # Persist before dispatch to avoid repeated replies after a crash.
-                        state = {
-                            "account_id": self.account_id,
-                            "cursor": self.cursor,
-                            "seen": self.seen,
-                        }
-                        self.state_file.parent.mkdir(parents=True, exist_ok=True)
-                        temporary = self.state_file.with_suffix(".tmp")
-                        temporary.write_text(json.dumps(state))
-                        temporary.chmod(0o600)
-                        temporary.replace(self.state_file)
+                                    self.seen = (self.seen + [native["id"]])[-2048:]
+                        # Checkpoint before dispatch to avoid repeated replies after a crash.
+                        self.checkpoint(event["cursor"])
                         if message:
                             attachment_ref = self.referenced_attachment(message)
                             quoted_file = self.quoted_file(message)
@@ -634,7 +746,9 @@ class NativeWeChatAdapter(Platform):
                                 )
                             else:
                                 self.dispatch(message)
-                    await asyncio.sleep(1 if len(page["items"]) < 100 else 0)
+                    await asyncio.sleep(
+                        1 if len(page["items"]) < bridge.PAGE_SIZE else 0
+                    )
                 except asyncio.CancelledError:
                     raise
                 except (
@@ -645,13 +759,17 @@ class NativeWeChatAdapter(Platform):
                     KeyError,
                     OSError,
                 ) as exc:
+                    if isinstance(exc, (aiohttp.ClientError, TimeoutError)):
+                        self.version_checked_at = None
                     logger.error("Native WeChat receive failed: %s", str(exc))
                     note_error(platform_id, exc)
                     await asyncio.sleep(5)
         finally:
             unregister_adapter(platform_id, self)
-            for task in list(self.tasks):
+            tasks = list(self.tasks)
+            for task in tasks:
                 task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             await self.http.close()
 
     def dispatch(self, message):
@@ -787,6 +905,10 @@ class NativeWeChatAdapter(Platform):
         return None
 
     async def finish_and_commit(self, message, attachment_ref=None):
+        async with self.media_slots:
+            await self._finish_media(message, attachment_ref)
+
+    async def _finish_media(self, message, attachment_ref):
         try:
             if attachment_ref is None and self.quoted_file(message):
                 attachment_ref = await self.resolve_quoted_file(message)
@@ -869,20 +991,34 @@ class NativeWeChatAdapter(Platform):
                 for a in page.get("items") or []
                 if a.get("kind") == kind
             }
-            if kind == "file":
-                for asset in assets.values():
+            if kind == "file" or self.modern:
+                for variant in variants:
+                    asset = assets.get(variant)
+                    if not asset:
+                        continue
                     if asset.get("accountId", self.account_id) != self.account_id or (
                         asset.get("messageId", message_id) != message_id
                     ):
                         raise RuntimeError("WeChat file asset identity mismatch")
                     sizes = (asset.get("byteLength"), asset.get("advertisedByteLength"))
-                    if any(isinstance(n, int) and n > FILE_MAX_BYTES for n in sizes):
-                        logger.warning("WeChat file exceeds the 50 MiB receive limit")
-                        return None
+                    limit = FILE_MAX_BYTES if kind == "file" else IMAGE_MAX_BYTES
+                    if any(isinstance(n, int) and n > limit for n in sizes):
+                        if kind == "file":
+                            logger.warning(
+                                "WeChat file exceeds the 50 MiB receive limit"
+                            )
+                            return None
+                        assets.pop(variant)
+                        continue
                     if (
                         asset.get("state") == "pending"
                         and not asset.get("jobId")
+                        and asset.get("id")
                         and not transfer_started
+                        and not any(
+                            a.get("jobId") or a.get("state") == "available"
+                            for a in assets.values()
+                        )
                     ):
                         await self.request(
                             "POST",
@@ -982,18 +1118,15 @@ class NativeWeChatAdapter(Platform):
 
     async def request_bytes(self, path, limit):
         """Read a whole response body (a single read() may return only part)."""
-        async with self.http.get(self.base + self.prefix + path) as response:
-            if response.status >= 400:
+        async with self.http.get(
+            self.base + self.prefix + path, allow_redirects=False
+        ) as response:
+            if response.status != 200:
                 raise BridgeHTTPError(response.status)
-            chunks, size = [], 0
-            async for chunk in response.content.iter_chunked(65536):
-                size += len(chunk)
-                if size > limit:
-                    raise ValueError("WeChat media is too large")
-                chunks.append(chunk)
-        if not size:
+            data = await bridge.read_bytes(response, limit)
+        if not data:
             raise ValueError("WeChat media is empty")
-        return b"".join(chunks)
+        return data
 
     async def ensure_reply_allowed(self, source):
         """Re-read the source so recalled or ineligible messages get no reply."""
@@ -1151,6 +1284,24 @@ class NativeWeChatAdapter(Platform):
             "mentions": {"userIds": ids, "positions": positions},
         }
 
+    async def submit_send(self, body, key):
+        """Submit once. A timed-out send may have reached the daemon."""
+        try:
+            return await self.request(
+                "POST", "/sends", headers={"Idempotency-Key": key}, json=body
+            )
+        except (TimeoutError, aiohttp.ClientConnectionError):
+            if not self.modern:
+                raise
+            try:
+                return await self.request(
+                    "GET", "/sends/by-idempotency-key?" + urlencode({"key": key})
+                )
+            except (RuntimeError, TimeoutError, ValueError, aiohttp.ClientError) as exc:
+                raise RuntimeError(
+                    "WeChat delivery is unconfirmed; do not automatically resend"
+                ) from exc
+
     async def send_text(self, group, text, key, mention=None):
         """Send text (a str or token list); `mention` @s that user first.
 
@@ -1171,9 +1322,7 @@ class NativeWeChatAdapter(Platform):
         body = await self.compose_text(group, tokens, labels)
         if not body:
             return
-        intent = await self.request(
-            "POST", "/sends", headers={"Idempotency-Key": key}, json=body
-        )
+        intent = await self.submit_send(body, key)
         deadline = time.monotonic() + 65
         while (
             intent["state"] in ("queued", "submitting") and time.monotonic() < deadline
@@ -1181,8 +1330,9 @@ class NativeWeChatAdapter(Platform):
             await asyncio.sleep(1)
             intent = await self.request("GET", "/sends/" + quote(intent["id"], safe=""))
         if (
-            intent.get("accountId", self.account_id) != self.account_id
-            or intent.get("destination", group) != group
+            intent.get("accountId", None if self.modern else self.account_id)
+            != self.account_id
+            or intent.get("destination", None if self.modern else group) != group
         ):
             raise RuntimeError("WeChat send receipt identity mismatch")
         if intent["state"] not in ("accepted", "sent", "server_accepted"):
@@ -1226,11 +1376,8 @@ class NativeWeChatAdapter(Platform):
         form = aiohttp.FormData()
         form.add_field("file", data, filename=filename, content_type=mime)
         source = await self.request("POST", "/uploads", data=form)
-        job = await self.request(
-            "POST",
-            "/sends",
-            headers={"Idempotency-Key": key},
-            json={
+        job = await self.submit_send(
+            {
                 "threadId": group,
                 "kind": kind,
                 "sourceId": source["id"],
@@ -1239,6 +1386,7 @@ class NativeWeChatAdapter(Platform):
                 "playSeconds": None,
                 "durationMs": None,
             },
+            key,
         )
         deadline = time.monotonic() + 65
         while (
@@ -1246,10 +1394,12 @@ class NativeWeChatAdapter(Platform):
             and time.monotonic() < deadline
         ):
             await asyncio.sleep(1)
-            job = await self.request("GET", "/jobs/" + quote(job["id"], safe=""))
+            route = "/media-jobs/" if self.modern else "/jobs/"
+            job = await self.request("GET", route + quote(job["id"], safe=""))
         if (
-            job.get("accountId", self.account_id) != self.account_id
-            or job.get("threadId", group) != group
+            job.get("accountId", None if self.modern else self.account_id)
+            != self.account_id
+            or job.get("threadId", None if self.modern else group) != group
         ):
             raise RuntimeError("WeChat media job identity mismatch")
         if job.get("state") not in MEDIA_SUCCESS_STATES:
@@ -1326,13 +1476,7 @@ class NativeWeChatAdapter(Platform):
         return name
 
     def cron_event(self, thread, message_type=MessageType.GROUP_MESSAGE):
-        """The scheduled-task event currently sending to `thread`, if any.
-
-        AstrBot runs a cron job's agent inside event_context(CronMessageEvent),
-        so the job (and the member who created it) is visible while its
-        send_message_to_user call, or the plugin's fallback delivery, reaches
-        this adapter.
-        """
+        """Match legacy cron events and 4.30 wakeups by their exact target."""
         try:
             from astrbot.core.platform.astr_message_event import (
                 current_message_event,
@@ -1340,13 +1484,14 @@ class NativeWeChatAdapter(Platform):
         except ImportError:
             return None
         event = current_message_event.get()
-        if event is None or event.get_platform_name() != "cron":
+        if event is None:
             return None
-        payload = event.get_extra("cron_payload") or {}
         session = f"{self.config['id']}:{message_type.value}:{thread}"
-        if payload.get("session") != session:
-            return None
-        return event
+        if event.get_platform_name() == "cron":
+            target = (event.get_extra("cron_payload") or {}).get("session")
+        else:
+            target = wakeup_session(event)
+        return event if target == session else None
 
     def cron_payload(self, thread, message_type=MessageType.GROUP_MESSAGE):
         event = self.cron_event(thread, message_type)
@@ -1390,21 +1535,24 @@ class NativeWeChatAdapter(Platform):
         if not self.proactive_messages:
             await self.ensure_reply_allowed(recent[1])
         mention = None
-        payload = self.cron_payload(group, message_type)
+        cron = self.cron_event(group, message_type)
         explicit = any(
             k == "at" for kind, value in segments if kind == "text" for k, _ in value
         )
         if (
-            payload
+            cron
             and self.mention_sender
             and not explicit
             and message_type == MessageType.GROUP_MESSAGE
         ):
-            creator = str(payload.get("sender_id") or "")
+            creator = str(await cron_creator(cron) or "")
             name = await self.member_name(group, creator) if creator else None
             # Only @ a creator the group knows (not e.g. WebUI-created jobs).
             if name and name != creator:
                 mention = self.make_mention(creator, name)
+        if cron:
+            # Also suppress fallback on a partial send or lost reply.
+            cron.set_extra(CRON_ATTEMPT_EXTRA, True)
         first_text = True
         for kind, value in segments:
             self.proactive_sent += 1
@@ -1418,9 +1566,8 @@ class NativeWeChatAdapter(Platform):
                 await self.send_image(group, value, key)
             else:
                 await self.send_file(group, value, key)
-        if payload:
-            # Tells the plugin's fallback that this run has already delivered.
-            self.cron_event(group, message_type).set_extra(CRON_DELIVERED_EXTRA, True)
+        if cron:
+            cron.set_extra(CRON_DELIVERED_EXTRA, True)
             logger.info("Native WeChat delivered a scheduled message to %s", group)
 
     async def terminate(self):
@@ -1432,7 +1579,7 @@ class NativeWeChatAdapter(Platform):
     "astrbot_plugin_personal_wechat",
     "shuizhaodemumu",
     "本机微信指定群及好友接入",
-    "0.10.0",
+    "0.11.0",
 )
 class NativeWeChatPlugin(Star):
     def __init__(self, context, config=None):
@@ -1457,31 +1604,37 @@ class NativeWeChatPlugin(Star):
             for p in self.context.astrbot_config_mgr.default_conf.get("platform", [])
             if p.get("type") == "native_wechat" and p.get("enable")
         ]
-        if self.watch_task:
-            self.watch_task.cancel()
-        self.watch_task = None
+        await self._stop_watch()
         if platforms and self.alert_sessions():
             self.watch_task = asyncio.create_task(self.watch_accounts(platforms))
 
-    async def terminate(self):
+    async def _stop_watch(self):
         if self.watch_task:
-            self.watch_task.cancel()
-            self.watch_task = None
+            task, self.watch_task = self.watch_task, None
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def terminate(self):
+        await self._stop_watch()
         self.panel_logs.detach()
 
     @event_filter.on_llm_response()
     async def deliver_cron_result(self, event, resp):
-        """Send a scheduled task's final answer when the model did not send it.
+        """Legacy CronMessageEvent has no 4.30 wakeup metadata."""
+        if event.get_platform_name() == "cron":
+            payload = event.get_extra("cron_payload") or {}
+            await self._deliver_cron(event, resp, str(payload.get("session") or ""))
 
-        AstrBot only delivers cron output that the model sends with
-        send_message_to_user; models often just answer instead, and that
-        answer is otherwise lost. Runs inside the cron event context, so the
-        adapter still @-mentions the task's creator.
-        """
-        if event.get_platform_name() != "cron" or event.get_extra(CRON_DELIVERED_EXTRA):
+    @event_filter.on_agent_done()
+    async def deliver_wakeup_result(self, event, run_context, resp):
+        """Only the completed main turn may supply a fallback on AstrBot 4.30."""
+        session = wakeup_session(event)
+        if session and getattr(run_context, "run_end_reason", None) == "completed":
+            await self._deliver_cron(event, resp, session)
+
+    async def _deliver_cron(self, event, resp, session):
+        if event.get_extra(CRON_DELIVERED_EXTRA) or event.get_extra(CRON_ATTEMPT_EXTRA):
             return
-        payload = event.get_extra("cron_payload") or {}
-        session = str(payload.get("session") or "")
         parts = session.split(":", 2)
         if (
             len(parts) != 3
@@ -1504,8 +1657,9 @@ class NativeWeChatPlugin(Star):
         if not text:
             return
         try:
-            await self.context.send_message(session, MessageChain().message(text))
-            event.set_extra(CRON_DELIVERED_EXTRA, True)
+            event.set_extra(CRON_ATTEMPT_EXTRA, True)
+            if await self.context.send_message(session, MessageChain().message(text)):
+                event.set_extra(CRON_DELIVERED_EXTRA, True)
         except Exception as exc:  # e.g. proactive messages disabled
             logger.error("Could not deliver scheduled WeChat message: %s", str(exc))
 
@@ -1539,6 +1693,11 @@ class NativeWeChatPlugin(Star):
             await self.configure_private_chats(platform)
             for group in platform.get("allowed_groups", []):
                 origin = f"{platform['id']}:GroupMessage:{group}"
+                if await compat.explicitly_bound(manager, origin):
+                    logger.warning(
+                        "Skipping explicitly bound WeChat session: %s", origin
+                    )
+                    continue
                 profile_id = manager.get_conf_info(origin)["id"]
                 routes = manager.ucr.umop_to_conf_id
                 if (
@@ -1546,10 +1705,17 @@ class NativeWeChatPlugin(Star):
                     or routes.get(origin) != profile_id
                     or any(k != origin and v == profile_id for k, v in routes.items())
                 ):
-                    profile = copy.deepcopy(dict(manager.get_conf(origin)))
+                    profile = copy.deepcopy(dict(compat.base_profile(manager, origin)))
+                    options = compat.native_config(profile)
+                    if options is None or not isinstance(options.get("model"), dict):
+                        logger.warning(
+                            "Cannot clone non-native or incomplete WeChat profile: %s",
+                            origin,
+                        )
+                        continue
                     profile["provider_settings"]["wake_prefix"] = ""
                     profile["provider_settings"]["streaming_response"] = False
-                    model = profile["agent_runner"]["config"]["model"]
+                    model = options["model"]
                     model["provider_id"] = platform["chat_provider_id"]
                     model["fallback_provider_ids"] = []
                     if platform.get("context_messages"):
@@ -1566,21 +1732,25 @@ class NativeWeChatPlugin(Star):
                         }
                     )
                 profile = manager.confs[profile_id]
-                runner = profile["agent_runner"]
-                if runner.get("runner_type", "local") != "local":
+                options = compat.native_config(profile)
+                if options is None:
                     logger.warning("Skipping non-local WeChat profile: %s", origin)
                     continue
                 self.apply_profile_defaults(origin, profile, platform)
-                persona_config = runner["config"].setdefault("persona", {})
+                persona_config = options.get("persona", {})
                 key = (platform["id"], group)
                 rule = indexed.get(key)
                 if rule is None:
+                    selected = persona_config.get("persona_id", "default")
+                    if "agent" in profile:
+                        overrides = await compat.persona_overrides(origin)
+                        selected = overrides.get(compat.PERSONA_PATH, selected)
                     rule = {
                         "__template_key": "group",
                         "platform_id": platform["id"],
                         "group_id": group,
                         "group_name": group,
-                        "persona_id": persona_config.get("persona_id", "default"),
+                        "persona_id": selected,
                         "new_conversation_on_change": True,
                     }
                     rules.append(rule)
@@ -1619,13 +1789,19 @@ class NativeWeChatPlugin(Star):
             or profile_id not in manager.confs
             or any(k != pattern and v == profile_id for k, v in routes.items())
         ):
-            profile = copy.deepcopy(dict(manager.get_conf(pattern)))
+            profile = copy.deepcopy(dict(compat.base_profile(manager, pattern)))
+            options = compat.native_config(profile)
+            if options is None or not isinstance(options.get("model"), dict):
+                logger.warning(
+                    "Cannot clone non-native or incomplete WeChat profile: %s", pattern
+                )
+                return None
             settings = profile["provider_settings"]
             settings["wake_prefix"] = ""
             settings["streaming_response"] = False
             # Friends share long-term memory with other channels; say who it is.
             settings["identifier"] = True
-            model = profile["agent_runner"]["config"]["model"]
+            model = options["model"]
             model["provider_id"] = platform["chat_provider_id"]
             model["fallback_provider_ids"] = []
             profile.setdefault("platform_settings", {})["enable_id_white_list"] = False
@@ -1650,30 +1826,24 @@ class NativeWeChatPlugin(Star):
         Returns:
             The bridge label, or None if unavailable.
         """
-        if platform.get("server_url", "").rstrip("/") != "http://127.0.0.1:6174":
+        if platform.get("server_url", "").rstrip("/") != LOCAL_BRIDGE:
             return None
         try:
-            token = Path(platform["token_file"]).read_text().strip()
-            url = (
-                "http://127.0.0.1:6174/v1/accounts/"
-                + quote(platform["account_id"], safe="")
-                + "/groups/"
-                + quote(group, safe="")
+            data = await bridge.account_get(
+                platform, "/groups/" + quote(group, safe=""), timeout=3
             )
-            async with aiohttp.ClientSession(
-                headers={"Authorization": f"Bearer {token}"},
-                timeout=aiohttp.ClientTimeout(total=3),
-                trust_env=False,
-            ) as client:
-                async with client.get(url, allow_redirects=False) as response:
-                    if response.status != 200:
-                        return None
-                    data = await response.json()
-                    if data.get("id") != group:
-                        return None
-                    name = data.get("displayName") or data.get("name")
-                    return name if isinstance(name, str) and name.strip() else None
-        except (TimeoutError, OSError, aiohttp.ClientError, ValueError):
+            if data.get("id") != group:
+                return None
+            name = data.get("displayName") or data.get("name")
+            return name if isinstance(name, str) and name.strip() else None
+        except (
+            TimeoutError,
+            OSError,
+            aiohttp.ClientError,
+            ValueError,
+            BridgeHTTPError,
+            KeyError,
+        ):
             logger.warning("Could not refresh WeChat group label: %s", group)
             return None
 
@@ -1715,21 +1885,9 @@ class NativeWeChatPlugin(Star):
         if platform.get("server_url", "").rstrip("/") != LOCAL_BRIDGE:
             return False, "桥接地址无效"
         try:
-            token = Path(platform["token_file"]).read_text().strip()
-            async with aiohttp.ClientSession(
-                headers={"Authorization": f"Bearer {token}"},
-                timeout=aiohttp.ClientTimeout(total=10),
-                trust_env=False,
-            ) as client:
-                url = (
-                    LOCAL_BRIDGE
-                    + "/v1/accounts/"
-                    + quote(platform["account_id"], safe="")
-                )
-                async with client.get(url, allow_redirects=False) as response:
-                    if response.status != 200:
-                        return False, f"桥接返回 HTTP {response.status}"
-                    account = await response.json()
+            account = await bridge.account_get(platform, "", timeout=10)
+        except BridgeHTTPError as exc:
+            return False, f"桥接返回 HTTP {exc.status}"
         except (
             TimeoutError,
             OSError,
@@ -1808,18 +1966,30 @@ class NativeWeChatPlugin(Star):
         async with session_lock_manager.acquire_lock(origin):
             conversations = self.context.conversation_manager
             cid = await conversations.get_curr_conversation_id(origin)
-            conversation = (
-                await conversations.get_conversation(origin, cid) if cid else None
-            )
-            service = (
-                await sp.get_async("umo", origin, "session_service_config", {}) or {}
-            )
-            persona = profile["agent_runner"]["config"].setdefault("persona", {})
-            previous = (
-                service.get("persona_id")
-                or (conversation.persona_id if conversation else None)
-                or persona.get("persona_id", "default")
-            )
+            options = compat.native_config(profile)
+            if options is None:
+                return
+            persona = options.setdefault("persona", {})
+            modern = "agent" in profile
+            if modern:
+                overrides = await compat.persona_overrides(origin)
+                previous = overrides.get(
+                    compat.PERSONA_PATH, persona.get("persona_id", "default")
+                )
+            else:
+                conversation = (
+                    await conversations.get_conversation(origin, cid) if cid else None
+                )
+                service = (
+                    await sp.get_async("umo", origin, "session_service_config", {})
+                    or {}
+                )
+                previous = (
+                    service.get("persona_id")
+                    or (conversation.persona_id if conversation else None)
+                    or persona.get("persona_id", "default")
+                )
+            updated_conversation = False
             if previous != selected:
                 if rule.get("new_conversation_on_change", True):
                     await conversations.new_conversation(
@@ -1828,6 +1998,7 @@ class NativeWeChatPlugin(Star):
                         persona_id=selected,
                     )
                 elif cid:
+                    updated_conversation = True
                     await conversations.update_conversation(
                         origin,
                         conversation_id=cid,
@@ -1836,7 +2007,15 @@ class NativeWeChatPlugin(Star):
             if persona.get("persona_id") != selected:
                 persona["persona_id"] = selected
                 profile.save_config()
-            if service.get("persona_id") and service["persona_id"] != selected:
+            if modern:
+                # update_conversation already writes this override in 4.30.
+                if (
+                    not updated_conversation
+                    and compat.PERSONA_PATH in overrides
+                    and previous != selected
+                ):
+                    await compat.set_persona_override(origin, selected)
+            elif service.get("persona_id") and service["persona_id"] != selected:
                 service["persona_id"] = selected
                 await sp.put_async("umo", origin, "session_service_config", service)
             logger.info(
