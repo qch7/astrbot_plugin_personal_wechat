@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import At, File, Image, Plain
 from astrbot.api.platform import MessageType
-from support import PNG_1X1, FakeCronEvent
+from support import PNG_1X1, FakeCronEvent, use_data_root
 
 from main import DEFAULT_STYLE_HINT, NativeWeChatPlugin
 from wechat import cron
@@ -24,6 +24,7 @@ class OutgoingMediaTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        use_data_root(self, self.temp.name)
         self.config = {
             "id": "wechat-test",
             "type": "native_wechat",
@@ -31,7 +32,6 @@ class OutgoingMediaTests(unittest.IsolatedAsyncioTestCase):
             "server_url": "http://127.0.0.1:6174",
             "account_id": "account-test",
             "allowed_groups": ["123@chatroom"],
-            "state_file": str(Path(self.temp.name) / "state.json"),
             "token_file": str(Path(self.temp.name) / "token"),
             "chat_provider_id": "test-model",
             "mention_sender": True,
@@ -371,6 +371,7 @@ class ProactiveAndMentionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        use_data_root(self, self.temp.name)
         self.config = {
             "id": "wechat-test",
             "type": "native_wechat",
@@ -378,7 +379,6 @@ class ProactiveAndMentionTests(unittest.IsolatedAsyncioTestCase):
             "server_url": "http://127.0.0.1:6174",
             "account_id": "account-test",
             "allowed_groups": ["123@chatroom"],
-            "state_file": str(Path(self.temp.name) / "state.json"),
             "token_file": str(Path(self.temp.name) / "token"),
             "chat_provider_id": "test-model",
             "mention_sender": True,

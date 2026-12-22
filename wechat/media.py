@@ -15,6 +15,7 @@ from astrbot.api import logger
 from astrbot.api.message_components import File, Image, Plain, Record
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 
+from . import storage
 from .bridge_client import FILE_MAX_BYTES, IMAGE_MAX_BYTES
 from .text import image_mime, safe_filename
 
@@ -40,7 +41,7 @@ VOICE_MAX_BYTES = 26214383
 class MediaReceiver:
     """Tracks, downloads and attaches incoming images, voice and files."""
 
-    def __init__(self, account, policy, state_file, config):
+    def __init__(self, account, policy, platform_id, config):
         self.account = account
         self.policy = policy
         # Media is group context until an @ refers to a recent image or file.
@@ -51,9 +52,10 @@ class MediaReceiver:
         self.file_attach_window = max(
             0, int(config.get("attach_recent_file_seconds", 120) or 0)
         )
-        self.media_dir = state_file.parent / "media"
+        self.media_dir = storage.data_dir() / "media"
         # AstrBot's workspace-scoped file tools may read its temporary directory.
-        namespace = hashlib.sha256(str(state_file.resolve()).encode()).hexdigest()
+        state_file = storage.state_path(platform_id).resolve()
+        namespace = hashlib.sha256(str(state_file).encode()).hexdigest()
         self.file_dir = Path(get_astrbot_temp_path()) / "native_wechat" / namespace[:16]
         self.recent_attachments = {}
         self.attachments_by_server_id = {}

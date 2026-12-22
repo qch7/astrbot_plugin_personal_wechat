@@ -1,12 +1,16 @@
 import asyncio
 import base64
-import logging
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
+
+from astrbot import api as astrbot_api
+from astrbot.core.log import LogManager
+from astrbot.core.star.star import star_map
+from support import use_data_root
 
 from main import NativeWeChatPlugin
 from wechat import adapter as adapter_module
@@ -36,6 +40,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         runtime.RUNTIME.clear()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        use_data_root(self, self.temp.name)
         self.platform = {
             "id": "wechat-test",
             "type": "native_wechat",
@@ -43,7 +48,6 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             "server_url": "http://127.0.0.1:6174",
             "account_id": "account-test",
             "token_file": str(Path(self.temp.name) / "token"),
-            "state_file": str(Path(self.temp.name) / "state.json"),
             "allowed_groups": ["123@chatroom"],
             "friend_whitelist": False,
             "allowed_friends": [],
@@ -368,15 +372,21 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
 
 class LogBufferTests(unittest.IsolatedAsyncioTestCase):
     def test_keeps_only_this_plugins_records(self):
+        # AstrBot picks the logger from the calling plugin's registration.
+        registered = {"wechat.main": SimpleNamespace(name=PLUGIN_NAME)}
+        for mapping, values, clear in (
+            (star_map, registered, False),
+            (astrbot_api._logger_cache, {}, True),
+        ):
+            patcher = patch.dict(mapping, values, clear=clear)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        plugin_logger = LogManager.get_plugin_logger(PLUGIN_NAME)
+        other = LogManager.get_plugin_logger("other_plugin")
         buffer = LogBuffer(capacity=2)
-        plugin_logger = logging.getLogger(f"astrbot.plugin.{PLUGIN_NAME}")
-        plugin_logger.setLevel(logging.INFO)
-        other = logging.getLogger("astrbot.plugin.other_plugin")
-        other.setLevel(logging.INFO)
         buffer.attach()
         self.addCleanup(buffer.detach)
-        other.propagate = False
-        plugin_logger.propagate = False
+        self.assertIn(buffer, plugin_logger.handlers)
         plugin_logger.info("one %s", 1)
         other.info("not ours")
         plugin_logger.warning("two")
@@ -385,8 +395,23 @@ class LogBufferTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(buffer.since(2), [buffer.records[1]])
         self.assertEqual(buffer.records[1]["level"], "ERROR")
         buffer.detach()
+        self.assertNotIn(buffer, plugin_logger.handlers)
         plugin_logger.info("after detach")
         self.assertEqual(buffer.seq, 3)
+
+    def test_shared_logger_lines_are_told_apart_by_source_file(self):
+        buffer = LogBuffer()
+        for folder in (PLUGIN_NAME, "other_plugin"):
+            buffer.handle(
+                SimpleNamespace(
+                    name="astrbot",
+                    pathname=f"/AstrBot/data/plugins/{folder}/main.py",
+                    getMessage=lambda folder=folder: folder,
+                    created=0,
+                    levelname="INFO",
+                )
+            )
+        self.assertEqual([r["message"] for r in buffer.records], [PLUGIN_NAME])
 
     async def test_logs_route_returns_lines_after_a_sequence(self):
         plugin = NativeWeChatPlugin(SimpleNamespace(send_message=AsyncMock()), {})
@@ -404,12 +429,12 @@ class RuntimeHookTests(unittest.IsolatedAsyncioTestCase):
         runtime.RUNTIME.clear()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        use_data_root(self, self.temp.name)
         config = {
             "id": "wechat-test",
             "server_url": "http://127.0.0.1:6174",
             "account_id": "account-test",
             "allowed_groups": ["123@chatroom"],
-            "state_file": str(Path(self.temp.name) / "state.json"),
             "token_file": str(Path(self.temp.name) / "token"),
         }
         self.adapter = NativeWeChatAdapter(config, {}, asyncio.Queue())

@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import aiohttp
+from support import use_data_root
 
 from wechat import bridge_client
 from wechat.adapter import NativeWeChatAdapter
@@ -95,13 +96,13 @@ class DaemonTests(unittest.IsolatedAsyncioTestCase):
                     timeout=15,
                 )
                 self.assertEqual(result.returncode, 0, "Could not create offline slot")
+                use_data_root(self, root)
                 adapter = NativeWeChatAdapter(
                     {
                         "id": "demo",
                         "account_id": "offline",
                         "server_url": bridge_client.LOCAL_BRIDGE,
                         "token_file": str(token),
-                        "state_file": str(root / "state.json"),
                         "allowed_groups": [],
                     },
                     {},

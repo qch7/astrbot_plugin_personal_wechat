@@ -3,9 +3,10 @@
 """Live counters and recent log lines, written by the plugin, read by the panel."""
 
 import collections
-import logging
 import time
 from datetime import datetime
+
+from astrbot.api import logger
 
 PLUGIN_NAME = "astrbot_plugin_personal_wechat"
 LOG_CAPACITY = 500
@@ -97,23 +98,26 @@ def note_error(platform_id, text):
     entry.last_error_at = time.time()
 
 
-class LogBuffer(logging.Handler):
-    """In-memory ring of this plugin's recent log records."""
+class LogBuffer:
+    """In-memory ring of this plugin's recent log records.
+
+    Attached to AstrBot's plugin logger, which only needs `level` and `handle()`.
+    """
+
+    level = 20  # INFO
 
     def __init__(self, capacity=LOG_CAPACITY):
-        super().__init__(level=logging.INFO)
         self.records = collections.deque(maxlen=capacity)
         self.seq = 0
-        self.attached = []
-        self.addFilter(self._ours)
+        self.detach_from_logger = None
 
-    @staticmethod
-    def _ours(record):
-        return record.name.endswith(PLUGIN_NAME) or PLUGIN_NAME in (
+    def handle(self, record):
+        # AstrBot falls back to its shared logger while it cannot tell which
+        # plugin is logging; keep only this plugin's lines.
+        if not record.name.endswith(PLUGIN_NAME) and PLUGIN_NAME not in (
             record.pathname or ""
-        )
-
-    def emit(self, record):
+        ):
+            return
         try:
             text = record.getMessage()
         except Exception:  # malformed format args must not break logging
@@ -132,15 +136,12 @@ class LogBuffer(logging.Handler):
         return [item for item in self.records if item["seq"] > after]
 
     def attach(self):
-        # Per-plugin loggers do not propagate, so watch both the plugin logger
-        # and AstrBot's shared one (the filter keeps only this plugin's lines).
-        for name in (f"astrbot.plugin.{PLUGIN_NAME}", "astrbot"):
-            target = logging.getLogger(name)
-            if self not in target.handlers:
-                target.addHandler(self)
-                self.attached.append(target)
+        self.detach()
+        logger.addHandler(self)
+        # Bound to the logger resolved now, so detach() reaches the same one.
+        self.detach_from_logger = logger.removeHandler
 
     def detach(self):
-        for target in self.attached:
-            target.removeHandler(self)
-        self.attached = []
+        if self.detach_from_logger:
+            self.detach_from_logger(self)
+            self.detach_from_logger = None

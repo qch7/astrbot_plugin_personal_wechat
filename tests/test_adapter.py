@@ -10,9 +10,10 @@ from unittest.mock import AsyncMock
 
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import At, Image, Plain
-from support import Profile
+from support import Profile, use_data_root
 
 from main import NativeWeChatPlugin
+from wechat import storage
 from wechat.adapter import NativeWeChatAdapter
 from wechat.event import NativeWeChatEvent
 
@@ -21,6 +22,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        use_data_root(self, self.temp.name)
         self.config = {
             "id": "wechat-test",
             "type": "native_wechat",
@@ -28,7 +30,6 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             "server_url": "http://127.0.0.1:6174",
             "account_id": "account-test",
             "allowed_groups": ["123@chatroom"],
-            "state_file": str(Path(self.temp.name) / "state.json"),
             "token_file": str(Path(self.temp.name) / "token"),
             "chat_provider_id": "test-model",
         }
@@ -103,7 +104,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (sender.user_id, sender.nickname), ("wxid_person", "Person(wxid_person)")
         )
-        state = json.loads(Path(self.config["state_file"]).read_text())
+        state = json.loads(storage.state_path("wechat-test").read_text())
         self.assertEqual(state["cursor"], "2")
         self.assertEqual(state["seen"], ["message1"])
         self.assertTrue(self.adapter.account.http.closed)
@@ -180,6 +181,7 @@ class ContextMessageTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        use_data_root(self, self.temp.name)
         self.config = {
             "id": "wechat-test",
             "type": "native_wechat",
@@ -187,7 +189,6 @@ class ContextMessageTests(unittest.IsolatedAsyncioTestCase):
             "server_url": "http://127.0.0.1:6174",
             "account_id": "account-test",
             "allowed_groups": ["123@chatroom"],
-            "state_file": str(Path(self.temp.name) / "state.json"),
             "token_file": str(Path(self.temp.name) / "token"),
             "chat_provider_id": "test-model",
             "context_messages": True,

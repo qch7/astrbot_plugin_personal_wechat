@@ -79,7 +79,6 @@ $WX --account bot --json accounts status
   "server_url": "http://127.0.0.1:6174",
   "account_id": "account-REPLACE_ME",
   "token_file": "/AstrBot/data/wechat_bridge/api-token",
-  "state_file": "/AstrBot/data/wechat_personal/wechat_personal-state.json",
   "allowed_groups": ["123456789@chatroom"],
   "chat_provider_id": "你的提供商/模型",
   "context_messages": true,

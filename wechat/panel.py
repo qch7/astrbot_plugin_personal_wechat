@@ -26,6 +26,7 @@ except ImportError:  # pragma: no cover - older AstrBot without plugin views
 
 from . import astrbot_compat as compat
 from . import bridge_client as client_api
+from . import storage
 from .runtime import PLUGIN_NAME, runtime
 
 LOCAL_BRIDGE = client_api.LOCAL_BRIDGE
@@ -507,9 +508,9 @@ class WeChatPanel:
         adapter = runtime(platform.get("id")).adapter
         cursor = getattr(adapter, "cursor", None)
         if cursor is None:
-            state_file = platform.get("state_file")
+            state_file = storage.state_path(platform.get("id"))
             try:
-                cursor = json.loads(Path(state_file).read_text()).get("cursor")
+                cursor = json.loads(state_file.read_text()).get("cursor")
             except (TypeError, OSError, ValueError, AttributeError):
                 cursor = None
         try:

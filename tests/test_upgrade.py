@@ -20,6 +20,7 @@ from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.platform.astr_message_event import event_context
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.umop_config_router import UmopConfigRouter
+from support import use_data_root
 
 from main import NativeWeChatPlugin
 from wechat import astrbot_compat as compat
@@ -35,6 +36,7 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        use_data_root(self, self.temp.name)
         self.root = Path(self.temp.name)
         self.platform = {
             "id": "wechat",
@@ -44,7 +46,6 @@ class UpgradeTests(unittest.IsolatedAsyncioTestCase):
             "enable": True,
             "server_url": bridge.LOCAL_BRIDGE,
             "chat_provider_id": "demo",
-            "state_file": str(self.root / "state.json"),
             "proactive_messages": True,
             "mention_sender": True,
         }

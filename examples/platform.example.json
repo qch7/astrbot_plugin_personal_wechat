@@ -5,7 +5,6 @@
   "server_url": "http://127.0.0.1:6174",
   "account_id": "REPLACE_WITH_ACCOUNT_ID",
   "token_file": "/absolute/path/to/.runtime/private/api-token",
-  "state_file": "/absolute/path/to/.runtime/private/wechat_personal-state.json",
   "allowed_groups": [
     "123456789@chatroom"
   ],

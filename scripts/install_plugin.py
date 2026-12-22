@@ -58,7 +58,6 @@ def main():
         "server_url": "http://127.0.0.1:6174",
         "account_id": args.account_id,
         "token_file": str(runtime / "private/api-token"),
-        "state_file": str(runtime / f"private/{args.platform_id}-state.json"),
         "allowed_groups": args.group_id,
         "chat_provider_id": args.provider_id,
     }

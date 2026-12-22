@@ -12,9 +12,10 @@ from unittest.mock import AsyncMock, Mock
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import Plain
 from astrbot.api.platform import MessageType
-from support import FakeCronEvent, Profile
+from support import FakeCronEvent, Profile, use_data_root
 
 from main import DEFAULT_PRIVATE_STYLE_HINT, NativeWeChatPlugin
+from wechat import storage
 from wechat.adapter import NativeWeChatAdapter
 from wechat.bridge_client import BridgeHTTPError
 from wechat.cron import CRON_DELIVERED_EXTRA
@@ -25,6 +26,7 @@ class PrivateChatTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        use_data_root(self, self.temp.name)
         self.config = {
             "id": "wechat-test",
             "type": "native_wechat",
@@ -32,7 +34,6 @@ class PrivateChatTests(unittest.IsolatedAsyncioTestCase):
             "server_url": "http://127.0.0.1:6174",
             "account_id": "account-test",
             "allowed_groups": ["123@chatroom"],
-            "state_file": str(Path(self.temp.name) / "state.json"),
             "token_file": str(Path(self.temp.name) / "token"),
             "chat_provider_id": "test-model",
             "mention_sender": True,
@@ -173,7 +174,7 @@ class PrivateChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/threads/wxid_friend", paths)
         self.assertIn("/contacts/wxid_friend", paths)
         self.assertFalse(any("/groups/" in p for p in paths))
-        state = json.loads(Path(self.config["state_file"]).read_text())
+        state = json.loads(storage.state_path("wechat-test").read_text())
         self.assertEqual((state["cursor"], state["seen"]), ("3", ["dm1"]))
 
     async def test_private_reply_is_sent_without_mentions(self):

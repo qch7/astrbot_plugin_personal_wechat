@@ -49,7 +49,7 @@ DEFAULT_PRIVATE_STYLE_HINT = "你正在微信私聊里回复。" + STYLE_HINT_BO
     "astrbot_plugin_personal_wechat",
     "shuizhaodemumu",
     "本机微信指定群及好友接入",
-    "0.11.0",
+    "0.11.1",
 )
 class NativeWeChatPlugin(Star):
     """AstrBot only binds hooks defined in this module, so they all live here."""

@@ -19,9 +19,11 @@
 | `server_url` | `http://127.0.0.1:6174` | 桥接地址。只接受这个本机地址 |
 | `account_id` | — | 桥接里的账号 ID（`account-...`），用 `wx accounts list` 查询 |
 | `token_file` | — | 桥接 API 令牌文件的绝对路径 |
-| `state_file` | — | 事件游标和已处理消息的状态文件；同目录会生成 `.health.json` |
+| `state_file` | — | 0.11.1 起不再需要。旧配置里保留时，只在首次启动时从这里复制一次状态 |
 | `allowed_groups` | `[]` | 回复的群 ID 列表（数字加 `@chatroom`） |
 | `chat_provider_id` | — | 必填。为群和私聊新建独立配置时使用的完整提供商 ID |
+
+事件游标、已处理消息、`.health.json` 和图片语音缓存都保存在 `data/plugin_data/astrbot_plugin_personal_wechat/`，状态文件名为 `<平台 ID>-state.json`。
 
 ### 群聊
 

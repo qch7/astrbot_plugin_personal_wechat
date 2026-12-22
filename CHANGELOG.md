@@ -2,6 +2,13 @@
 
 配置项的完整说明见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。
 
+## 0.11.1 · 2026-12-22
+
+- 事件游标、已处理消息、`.health.json` 和图片语音缓存改存到 `data/plugin_data/astrbot_plugin_personal_wechat/`，平台配置不再需要 `state_file`。
+- 旧配置里的 `state_file` 可以不动：首次启动会把旧状态复制到新位置，升级后不会重复回复。旧文件原样保留，确认运行正常后可自行删除旧状态文件、旧 `.health.json` 和旧 `media/` 目录。需要回退到 0.11.0 时请保留这个配置项。
+- 监控脚本若读取 `.health.json`，需要改成新路径。
+- 管理面板的日志改用 `astrbot.api` 的 logger 收集，不再引用 Python 内置日志模块。
+
 ## 0.11.0 · 2026-12-22
 
 - 支持 AstrBot 4.30.5 的原生运行时、会话覆盖和定时任务唤醒事件，保留 4.29.4 的处理方式。跳过显式绑定的群。任务创建者无法确认时不自动 @。

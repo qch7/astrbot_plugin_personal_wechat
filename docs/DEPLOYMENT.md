@@ -108,7 +108,7 @@ python3 scripts/install_plugin.py \
 
 用另一个微信号在目标群中，从成员选择器选中 @测试号，发送一句简短问题。不要只手打昵称，也不要用测试号自己发送。
 
-可检查 `.runtime/private/wechat_personal-state.health.json` 是否持续更新、`connected` 是否为 `online`。状态文件随 `state_file` 的文件名变化；它表示桥接轮询状态，不保证模型调用和发送都成功。最终以群内收到回复和发送回执为准。
+可检查 AstrBot 的 `data/plugin_data/astrbot_plugin_personal_wechat/wechat_personal-state.health.json` 是否持续更新、`connected` 是否为 `online`。文件名以平台 ID 开头；它表示桥接轮询状态，不保证模型调用和发送都成功。最终以群内收到回复和发送回执为准。
 
 本项目实测时使用 `qwen-flash`；任何能在 AstrBot 正常工作的文字聊天提供商都可以自行验证。回复风格仍受 AstrBot 人设影响。
 

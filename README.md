@@ -116,6 +116,7 @@ wechat/monitor.py             掉线监控与告警
 wechat/text.py                文本、消息分段与文件名处理
 wechat/panel.py               管理面板后端路由
 wechat/runtime.py             运行计数与日志缓冲
+wechat/storage.py             插件数据目录里的状态文件与旧版迁移
 wechat/bridge_client.py       桥接账号连接、HTTP 请求、错误解析与游标恢复
 wechat/astrbot_compat.py      运行时配置、绑定与人格兼容
 views/panel/                  管理面板页面（原生 HTML/CSS/JS）

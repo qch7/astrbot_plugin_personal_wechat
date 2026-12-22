@@ -24,7 +24,7 @@ from astrbot.api.platform import (
 )
 
 from . import bridge_client as bridge
-from . import cron
+from . import cron, storage
 from .access import AccessPolicy
 from .event import NativeWeChatEvent
 from .media import MEDIA_PLACEHOLDERS, MediaReceiver
@@ -47,7 +47,6 @@ from .text import outgoing_segments
         "server_url": "http://127.0.0.1:6174",
         "account_id": "",
         "token_file": "",
-        "state_file": "",
         "allowed_groups": [],
         "chat_provider_id": "",
         "context_messages": False,
@@ -78,12 +77,13 @@ class NativeWeChatAdapter(Platform):
         if config["server_url"].rstrip("/") != bridge.LOCAL_BRIDGE:
             raise ValueError("This adapter is restricted to the local bridge")
         self.platform_id = config.get("id", "")
-        self.state_file = Path(config["state_file"])
+        self.state_file = storage.state_path(self.platform_id)
+        storage.adopt_legacy_state(self.state_file, config.get("state_file"))
         groups = set(config.get("allowed_groups", []))
         self.account = bridge.BridgeAccount(config["account_id"])
         self.names = NameDirectory(self.account, groups, config)
         self.policy = AccessPolicy(self.account, self.names, groups, config)
-        self.media = MediaReceiver(self.account, self.policy, self.state_file, config)
+        self.media = MediaReceiver(self.account, self.policy, self.platform_id, config)
         self.sender = MessageSender(self.account, self.policy, self.names, config)
         # Unmentioned text is only forwarded as group-chat context; replies stay
         # limited to explicit mentions (see ensure_reply_allowed()).
@@ -109,7 +109,7 @@ class NativeWeChatAdapter(Platform):
         if self.state_file.exists():
             state = json.loads(self.state_file.read_text())
             if state.get("account_id") != self.account.id:
-                raise ValueError("State belongs to another account")
+                raise ValueError(f"State belongs to another account: {self.state_file}")
             self.cursor = str(bridge.cursor_number(state["cursor"]))
             self.seen = state.get("seen", [])[-2048:]
 
@@ -176,7 +176,6 @@ class NativeWeChatAdapter(Platform):
                 "WeChat account changed, check bindings and restart the adapter"
             )
         self.account.own_id = account["ownUsername"]
-        self.health_file.parent.mkdir(parents=True, exist_ok=True)
         self.health_file.write_text(
             json.dumps(
                 {
@@ -251,11 +250,7 @@ class NativeWeChatAdapter(Platform):
         if int(cursor) < int(self.cursor):
             raise RuntimeError("WeChat cursor moved backwards, check the account data")
         state = {"account_id": self.account.id, "cursor": cursor, "seen": self.seen}
-        self.state_file.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.state_file.with_suffix(".tmp")
-        temporary.write_text(json.dumps(state))
-        temporary.chmod(0o600)
-        temporary.replace(self.state_file)
+        storage.write_private(self.state_file, json.dumps(state))
         self.cursor = cursor
 
     async def event_page(self):

@@ -9,8 +9,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from astrbot.api.message_components import At, File, Image, Plain, Record
-from support import PNG_1X1
+from support import PNG_1X1, use_data_root
 
+from wechat import storage
 from wechat.adapter import NativeWeChatAdapter
 from wechat.bridge_client import FILE_MAX_BYTES
 
@@ -19,6 +20,7 @@ class IncomingMediaTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        use_data_root(self, self.temp.name)
         self.config = {
             "id": "wechat-test",
             "type": "native_wechat",
@@ -26,7 +28,6 @@ class IncomingMediaTests(unittest.IsolatedAsyncioTestCase):
             "server_url": "http://127.0.0.1:6174",
             "account_id": "account-test",
             "allowed_groups": ["123@chatroom"],
-            "state_file": str(Path(self.temp.name) / "state.json"),
             "token_file": str(Path(self.temp.name) / "token"),
             "chat_provider_id": "test-model",
             "context_messages": True,
@@ -153,7 +154,7 @@ class IncomingMediaTests(unittest.IsolatedAsyncioTestCase):
             path = await self.adapter.media.download_media("img1", "image")
         self.assertEqual(path.read_bytes(), PNG_1X1)
         self.assertEqual(path.suffix, ".png")
-        self.assertEqual(path.parent, Path(self.temp.name) / "media")
+        self.assertEqual(path.parent, storage.data_dir() / "media")
         self.assertIn(
             "/media/a1/content", self.adapter.account.request_bytes.await_args.args[0]
         )
