@@ -197,14 +197,22 @@ class NativeWeChatAdapter(Platform):
             contact = data.get("contactId")
             self.policy.forget_contact(contact if isinstance(contact, str) else None)
         message = None
+        # agent-wechat 4.x commits an incoming file while WeChat is still
+        # uploading it (appMessageType 74), then updates that same message.
+        uploaded = (
+            event["kind"] == "message.updated"
+            and data.get("change") == "file_upload_completed"
+        )
         if (
-            event["kind"] == "message.committed"
+            (event["kind"] == "message.committed" or uploaded)
             and data.get("origin") == "live"
             and data.get("direction") != "outgoing"
             and isinstance(data.get("messageId"), str)
             and await self.policy.thread_allowed(data.get("threadId"))
         ):
-            message = await self.admit(data)
+            message = await self.admit(
+                data, event.get("createdAt") if uploaded else None
+            )
         # Checkpoint before dispatch to avoid repeated replies after a crash.
         self.checkpoint(event["cursor"])
         if not message:
@@ -217,8 +225,8 @@ class NativeWeChatAdapter(Platform):
         else:
             self.dispatch(message)
 
-    async def admit(self, data):
-        """Read a committed message once; return it converted, or None."""
+    async def admit(self, data, available_at=None):
+        """Read an arrived message once; return it converted, or None."""
         native = await self.account.request(
             "GET", "/messages/" + quote(data["messageId"], safe="")
         )
@@ -238,7 +246,10 @@ class NativeWeChatAdapter(Platform):
             # Cache the bot's own nickname for typed @s.
             await self.names.member_name(native["threadId"], self.account.own_id)
         message = self.convert(
-            native, data["origin"], require_mention=not self.context_messages
+            native,
+            data["origin"],
+            require_mention=not self.context_messages,
+            available_at=available_at,
         )
         if message:
             await self.names.describe_people(message, native)
@@ -274,7 +285,7 @@ class NativeWeChatAdapter(Platform):
             self.checkpoint(page["nextCursor"])
         return page
 
-    def convert(self, native, origin, require_mention=True):
+    def convert(self, native, origin, require_mention=True, available_at=None):
         """Admit only fresh messages in approved groups or private chats.
 
         Args:
@@ -285,6 +296,8 @@ class NativeWeChatAdapter(Platform):
                 wake the model), except text starting with a skipped command
                 prefix. Group media cannot carry an @ and is never answered.
                 Private chats need no mention: every message is answered.
+            available_at: When a message's content arrived after the message
+                itself (a finished file upload). Freshness counts from then.
 
         Returns:
             An AstrBot message, or None when the message is outside the policy.
@@ -321,9 +334,10 @@ class NativeWeChatAdapter(Platform):
             return None
         try:
             created = datetime.fromisoformat(native["createdAt"])
+            arrived = datetime.fromisoformat(available_at) if available_at else created
             if (
-                created < self.started
-                or (datetime.now(UTC) - created).total_seconds() > 300
+                arrived < self.started
+                or (datetime.now(UTC) - arrived).total_seconds() > 300
             ):
                 return None
         except (KeyError, TypeError, ValueError):
@@ -349,6 +363,7 @@ class NativeWeChatAdapter(Platform):
             message.message_str = MEDIA_PLACEHOLDERS[kind]
             message.message = [Plain(MEDIA_PLACEHOLDERS[kind])]
         message.timestamp = int(created.timestamp())
+        message.available_at = available_at
         message.raw_message = native
         return message
 
@@ -382,7 +397,12 @@ class NativeWeChatAdapter(Platform):
         current = await self.account.request(
             "GET", "/messages/" + quote(source.message_id, safe="")
         )
-        if not self.convert(current, "live", require_mention=True):
+        if not self.convert(
+            current,
+            "live",
+            require_mention=True,
+            available_at=getattr(source, "available_at", None),
+        ):
             raise ValueError("Original message is no longer eligible for a reply")
 
     async def reply(self, source, text, key, mention=None):

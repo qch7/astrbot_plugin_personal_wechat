@@ -3,7 +3,7 @@ import hashlib
 import tempfile
 import time
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -540,6 +540,73 @@ class IncomingMediaTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             self.adapter._event_queue.get_nowait().message_str, "[文件]（未能获取）"
         )
+
+    def file_events(self, native):
+        """Serve `native` for message reads; return its two bridge 4.x events."""
+        self.adapter.policy.thread_kinds["wxid_person"] = (
+            "direct",
+            time.monotonic() + 3600,
+        )
+        self.current = native
+        self.adapter.account.request = AsyncMock(
+            side_effect=lambda *args, **kwargs: self.current
+        )
+        self.adapter.names.describe_people = AsyncMock()
+        path = Path(self.temp.name) / "report.pdf"
+        path.write_bytes(b"document")
+        self.adapter.media.download_media = AsyncMock(return_value=path)
+        data = {
+            "threadId": "wxid_person",
+            "messageId": "file1",
+            "origin": "live",
+            "direction": "incoming",
+        }
+        now = datetime.now(UTC).isoformat()
+        return (
+            {"cursor": "1", "createdAt": now, "kind": "message.committed"}
+            | {"data": data},
+            {"cursor": "2", "createdAt": now, "kind": "message.updated"}
+            | {"data": data | {"change": "file_upload_completed"}},
+        )
+
+    async def test_file_still_uploading_is_admitted_when_the_upload_completes(self):
+        private = self.file | {"threadId": "wxid_person"}
+        committed, updated = self.file_events(private | {"appMessageType": 74})
+        await self.adapter.handle_event(committed)
+        self.assertFalse(self.adapter.tasks)
+        self.current = private
+        await self.adapter.handle_event(updated)
+        await asyncio.gather(*self.adapter.tasks)
+        event = self.adapter._event_queue.get_nowait()
+        self.assertIsInstance(event.message_obj.message[-1], File)
+        self.assertTrue(self.adapter._event_queue.empty())
+
+    async def test_file_read_after_its_upload_is_admitted_only_once(self):
+        private = self.file | {"threadId": "wxid_person"}
+        for event in self.file_events(private):
+            await self.adapter.handle_event(event)
+        await asyncio.gather(*self.adapter.tasks)
+        self.assertEqual(self.adapter._event_queue.qsize(), 1)
+
+    async def test_slow_upload_is_fresh_from_completion_and_can_be_answered(self):
+        started = datetime.now(UTC) - timedelta(hours=1)
+        self.adapter.started = started
+        private = self.file | {
+            "threadId": "wxid_person",
+            "createdAt": (started + timedelta(minutes=30)).isoformat(),
+        }
+        _, updated = self.file_events(private)
+        self.assertIsNone(self.adapter.convert(private, "live"))
+        other = updated | {
+            "cursor": "1",
+            "data": updated["data"] | {"change": "something_else"},
+        }
+        await self.adapter.handle_event(other)
+        self.adapter.account.request.assert_not_awaited()
+        await self.adapter.handle_event(updated)
+        await asyncio.gather(*self.adapter.tasks)
+        event = self.adapter._event_queue.get_nowait()
+        await self.adapter.ensure_reply_allowed(event.message_obj)
 
     def test_private_file_accompanies_next_question_within_window(self):
         self.adapter.policy.thread_kinds["wxid_person"] = (
